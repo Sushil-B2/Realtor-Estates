@@ -24,23 +24,65 @@ const RE = (window.RE = {
     paletteOpen: false,
     railCollapsed: false,
     theme: 'light',
+    textSize: 'normal',
+    transparency: 'normal',
   },
   views: {},
   actions: {},
 });
 
-/* Restore non-sensitive UI preferences (theme + rail collapse) */
+/* Restore non-sensitive UI preferences (theme, text size, transparency, rail) */
 try {
   const savedTheme = localStorage.getItem('re_theme');
   if (savedTheme === 'dark' || savedTheme === 'light') {
     RE.state.theme = savedTheme;
     document.documentElement.setAttribute('data-theme', savedTheme);
   }
+  if (localStorage.getItem('re_text') === 'large') {
+    RE.state.textSize = 'large';
+    document.documentElement.setAttribute('data-text', 'large');
+  }
+  if (localStorage.getItem('re_transparency') === 'reduce') {
+    RE.state.transparency = 'reduce';
+    document.documentElement.setAttribute('data-transparency', 'reduce');
+  }
   if (localStorage.getItem('re_rail') === '1') {
     RE.state.railCollapsed = true;
     document.body.classList.add('rail-collapsed');
   }
 } catch (_) {}
+
+/* Display preferences live on this device only (docs/52). */
+const PREFS = {
+  theme: { key: 're_theme', attr: 'data-theme', on: 'dark', off: 'light', state: 'theme' },
+  text: { key: 're_text', attr: 'data-text', on: 'large', off: 'normal', state: 'textSize' },
+  transparency: { key: 're_transparency', attr: 'data-transparency', on: 'reduce', off: 'normal', state: 'transparency' },
+};
+
+function prefOn(kind) {
+  const p = PREFS[kind];
+  return Boolean(p) && RE.state[p.state] === p.on;
+}
+
+function togglePref(kind) {
+  const p = PREFS[kind];
+  if (!p) return;
+  const next = prefOn(kind) ? p.off : p.on;
+  RE.state[p.state] = next;
+  if (kind === 'theme' || next === p.on) document.documentElement.setAttribute(p.attr, next);
+  else document.documentElement.removeAttribute(p.attr);
+  try { localStorage.setItem(p.key, next); } catch (_) {}
+  syncPrefControls();
+}
+
+function syncPrefControls() {
+  document.querySelectorAll('[data-pref]').forEach((el) => {
+    const on = prefOn(el.dataset.pref);
+    el.setAttribute('aria-checked', on ? 'true' : 'false');
+    const st = el.querySelector('.switch-state');
+    if (st) st.textContent = on ? 'On' : 'Off';
+  });
+}
 
 /* In-memory only for credentials (SEN-C201: zero tokens in Web Storage).
    Only a non-sensitive boolean hint `'1'` is stored so signed-out visitors
@@ -79,6 +121,12 @@ const esc = (v) =>
   String(v === null || v === undefined ? '' : v).replace(/[&<>"'/]/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#x27;', '/': '&#x2F;' }[c]
   ));
+
+/* Technical detail stays one tap away instead of crowding the page.
+   `html` must already be safe: static copy or esc()'d values. */
+function moreInfo(html, label = 'More info') {
+  return `<details class="more-info"><summary>${esc(label)}</summary><div class="more-body">${html}</div></details>`;
+}
 
 const nf = new Intl.NumberFormat('en-IN');
 
@@ -143,14 +191,14 @@ function colorFor(seed) {
 }
 
 const STAGE_LABEL = {
-  new: 'Enquiry',
+  new: 'New',
   contacted: 'Contacted',
-  qualified: 'Qualified',
-  site_visit: 'Site Visit',
-  negotiation: 'Negotiation',
-  token: 'Token Paid',
+  qualified: 'Interested',
+  site_visit: 'Site visit',
+  negotiation: 'Negotiating',
+  token: 'Token paid',
   agreement: 'Agreement',
-  registration: 'e-Reg / Index-II',
+  registration: 'Registration',
   won: 'Booked',
   lost: 'Lost',
   draft: 'Draft',
@@ -158,16 +206,16 @@ const STAGE_LABEL = {
   published: 'Published',
   paused: 'Paused',
   active: 'Active',
-  pending: 'Pending Approval',
+  pending: 'Waiting for OK',
   promoted: 'Promoted',
   rejected: 'Rejected',
   connected: 'Connected',
   available: 'Available',
-  blocked: '48h Hold',
+  blocked: 'On hold',
   booked: 'Booked',
   sold: 'Sold',
   completed: 'Completed',
-  no_show: 'No-Show',
+  no_show: "Didn't come",
 };
 
 const stageChip = (s) => {
@@ -186,19 +234,19 @@ const stageChip = (s) => {
 
 /* ----------------------- Sequence Framing Stepper ----------------------- */
 const DEAL_SEQUENCE = [
-  { key: 'new', label: 'Enquiry' },
-  { key: 'qualified', label: 'Qualified' },
-  { key: 'site_visit', label: 'Site Visit' },
-  { key: 'token', label: 'Hold / Token' },
-  { key: 'agreement', label: 'Cost Sheet & Agreement' },
-  { key: 'registration', label: 'e-Reg / Index-II' },
+  { key: 'new', label: 'New' },
+  { key: 'qualified', label: 'Interested' },
+  { key: 'site_visit', label: 'Site visit' },
+  { key: 'token', label: 'Token' },
+  { key: 'agreement', label: 'Agreement' },
+  { key: 'registration', label: 'Registration' },
   { key: 'won', label: 'Booked' },
 ];
 
 function renderSequenceStepper(currentStage, recordId, actName = 'set-stage') {
   const stageOrder = ['new', 'contacted', 'qualified', 'site_visit', 'negotiation', 'token', 'agreement', 'registration', 'won'];
   const curIdx = Math.max(0, stageOrder.indexOf(currentStage || 'new'));
-  return `<div class="seq-stepper" role="group" aria-label="Deal lifecycle sequence">
+  return `<div class="seq-stepper" role="group" aria-label="Deal steps">
     ${DEAL_SEQUENCE.map((st, idx) => {
       const stIdx = stageOrder.indexOf(st.key);
       const cls = stIdx < curIdx ? 'done' : (st.key === currentStage || (currentStage === 'contacted' && st.key === 'new') || (currentStage === 'negotiation' && st.key === 'site_visit')) ? 'current' : '';
@@ -316,6 +364,10 @@ function toast(message, kind = '') {
 const I = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
+  logOut: '<path d="M10 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"/><path d="M15 16l4-4-4-4"/><path d="M19 12H9"/>',
+  textSize: '<path d="M4 7V5h10v2"/><path d="M9 5v14"/><path d="M7 19h4"/><path d="M14 12h6"/><path d="M17 12v7"/><path d="M15.5 19h3"/>',
+  contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6M23 11h-6"/>',
@@ -510,103 +562,111 @@ function barRow(label, value, max, color = '#4f46e5', suffix = '') {
     <span class="num b right">${esc(suffix ? value + suffix : fmtNum(value))}</span></div>`;
 }
 
-/* ---------- 7 Cohesive Primary Workspaces + Sub-Tab Architecture --------- */
+/* ------- Simple navigation: 8 hubs in the order of the daily work (docs/52) ------- */
+const ROLE_RANK = { channel_partner: 0, viewer: 1, agent: 2, manager: 3, admin: 4, owner: 5 };
+const ROLE_NAMES = { owner: 'Owner', admin: 'Admin', manager: 'Manager', agent: 'Sales agent', viewer: 'Viewer', channel_partner: 'Partner' };
+
+function currentRole() {
+  return (RE.state.me && RE.state.me.user && RE.state.me.user.role) || 'viewer';
+}
+
+/* Hiding a page keeps each role's menu short. It is not a security boundary:
+   the server checks the role on every request. */
+function roleAllows(minRole, role = currentRole()) {
+  return !minRole || (ROLE_RANK[role] || 0) >= (ROLE_RANK[minRole] || 0);
+}
+
+/* One hub per job. Tabs inside a hub follow the order of the work. Every label
+   is an everyday word; every hint is one short sentence. Route ids never
+   change, so old links and bookmarks keep working. */
 const WORKSPACES = [
   {
-    id: 'today',
-    group: 'Daily Desk',
-    label: 'Today',
-    icon: 'sun',
-    defaultRoute: 'dashboard',
-    badge: 'sla',
+    id: 'today', group: 'Daily work', label: 'Today', icon: 'sun', defaultRoute: 'dashboard', badge: 'sla',
     tabs: [
-      { id: 'dashboard', label: 'Action Desk', icon: 'bolt' },
-      { id: 'overview', label: 'Executive Overview', icon: 'chart' },
-      { id: 'analytics', label: 'Forecast & Insights', icon: 'trendingUp' },
+      { id: 'dashboard', label: 'My day', icon: 'sun', hint: 'Who needs you now. Start at the top and work down.' },
+      { id: 'learning', label: 'Approvals', icon: 'checkCircle', badge: 'learning', minRole: 'manager', hint: 'Changes the AI helpers want to make. Say yes or no.' },
     ],
   },
   {
-    id: 'crm',
-    group: 'Daily Desk',
-    label: 'Leads & Inbox',
-    icon: 'users',
-    defaultRoute: 'leads',
-    badge: 'inbox',
+    id: 'messages', group: 'Daily work', label: 'Messages', icon: 'chat', defaultRoute: 'inbox', badge: 'inbox',
     tabs: [
-      { id: 'leads', label: 'All Contacts', icon: 'users' },
-      { id: 'inbox', label: 'Unified Inbox', icon: 'chat', badge: 'inbox' },
-      { id: 'sla', label: 'Speed-to-Lead SLA', icon: 'clock', badge: 'sla' },
+      { id: 'inbox', label: 'Messages', icon: 'chat', hint: 'Chat with buyers on WhatsApp, SMS and more.' },
     ],
   },
   {
-    id: 'deals',
-    group: 'Daily Desk',
-    label: 'Deals & Visits',
-    icon: 'kanban',
-    defaultRoute: 'pipeline',
+    id: 'contacts', group: 'Daily work', label: 'Contacts', icon: 'users', defaultRoute: 'leads',
     tabs: [
-      { id: 'pipeline', label: 'Pipeline Board', icon: 'kanban' },
-      { id: 'visits', label: 'Site Visits', icon: 'calendar' },
-      { id: 'closing', label: 'Closing & e-Reg Desk', icon: 'landmark' },
+      { id: 'leads', label: 'All contacts', icon: 'users', hint: 'Everyone who asked about a property.' },
+      { id: 'sla', label: 'Need a reply', icon: 'clock', badge: 'sla', hint: 'New people waiting for their first reply.' },
     ],
   },
   {
-    id: 'inventory',
-    group: 'Daily Desk',
-    label: 'Properties & Units',
-    icon: 'building',
-    defaultRoute: 'properties',
+    id: 'deals', group: 'Daily work', label: 'Deals', icon: 'kanban', defaultRoute: 'pipeline',
     tabs: [
-      { id: 'properties', label: 'Listings Catalogue', icon: 'building' },
-      { id: 'units', label: 'Plot & Unit Matrix', icon: 'grid' },
-      { id: 'vault', label: '7/12 & RERA Vault', icon: 'fileCheck' },
+      { id: 'pipeline', label: 'Deal board', icon: 'kanban', hint: 'Drag a card, or pick a step, to move a deal forward.' },
+      { id: 'visits', label: 'Site visits', icon: 'calendar', hint: 'Who is coming to see a property, and when.' },
+      { id: 'closing', label: 'Paperwork', icon: 'fileCheck', hint: 'Papers and payments to finish each sale.' },
     ],
   },
   {
-    id: 'growth',
-    group: 'Growth & AI',
-    label: 'Partners & Growth',
-    icon: 'handshake',
-    defaultRoute: 'partners',
+    id: 'properties', group: 'Daily work', label: 'Properties', icon: 'building', defaultRoute: 'properties',
     tabs: [
-      { id: 'partners', label: 'Channel Partners', icon: 'handshake' },
-      { id: 'funnels', label: 'Funnels & Website', icon: 'funnel' },
-      { id: 'ads', label: 'Paid Campaigns', icon: 'megaphone' },
-      { id: 'social', label: 'Social Studio', icon: 'social' },
-      { id: 'research', label: 'Market Research', icon: 'target' },
+      { id: 'properties', label: 'Listings', icon: 'building', hint: 'Your projects and what they cost.' },
+      { id: 'units', label: 'Plots & flats', icon: 'grid', hint: 'Green is free, amber is on hold, blue is booked, grey is sold.' },
+      { id: 'vault', label: 'Land papers', icon: 'fileCheck', hint: 'Check 7/12, RERA and title papers before you sell.' },
     ],
   },
   {
-    id: 'ai',
-    group: 'Growth & AI',
-    label: 'AI Workforce',
-    icon: 'bot',
-    defaultRoute: 'agents',
-    badge: 'learning',
+    id: 'marketing', group: 'Grow', label: 'Marketing', icon: 'megaphone', defaultRoute: 'funnels',
     tabs: [
-      { id: 'agents', label: 'Agent Fleet', icon: 'bot' },
-      { id: 'learning', label: 'Approval Queue', icon: 'sparkles', badge: 'learning' },
-      { id: 'automation', label: 'Playbook Automations', icon: 'bolt' },
-      { id: 'ailab', label: 'Voice & AI Sandbox', icon: 'sliders' },
+      { id: 'funnels', label: 'Website & forms', icon: 'globe', hint: 'Your website and the forms that bring in leads.' },
+      { id: 'ads', label: 'Ads', icon: 'megaphone', hint: 'Money spent on ads, leads in, and cost per lead.' },
+      { id: 'social', label: 'Social posts', icon: 'social', hint: 'Plan posts. Nothing goes out until someone approves it.' },
+      { id: 'partners', label: 'Partners', icon: 'handshake', hint: 'Brokers who bring you buyers, and what you owe them.' },
+      { id: 'research', label: 'Research', icon: 'target', hint: 'Ideas for posts from market videos.' },
     ],
   },
   {
-    id: 'platform',
-    group: 'Admin',
-    label: 'Settings & Trust',
-    icon: 'settings',
-    defaultRoute: 'settings',
+    id: 'reports', group: 'Grow', label: 'Reports', icon: 'chart', defaultRoute: 'overview',
     tabs: [
-      { id: 'settings', label: 'Workspace & Account', icon: 'settings' },
-      { id: 'integrations', label: 'Connectors & Webhooks', icon: 'plug' },
-      { id: 'security', label: 'Security & REDLINE', icon: 'shieldCheck' },
-      { id: 'owner', label: 'Team & Billing', icon: 'crown', ownerOnly: true },
+      { id: 'overview', label: 'Overview', icon: 'chart', hint: 'How the business is doing this month.' },
+      { id: 'analytics', label: 'Forecast', icon: 'trendingUp', hint: 'A guess at the next few months, from your own numbers.' },
+    ],
+  },
+  {
+    id: 'settings', group: 'Setup', label: 'Settings', icon: 'settings', defaultRoute: 'settings',
+    tabs: [
+      { id: 'settings', label: 'My account', icon: 'user', hint: 'Your sign-in, your devices and how the app looks.' },
+      { id: 'owner', label: 'Team & billing', icon: 'crown', minRole: 'owner', hint: 'Invite people, set roles and see your plan.' },
+      { id: 'integrations', label: 'Connections', icon: 'plug', minRole: 'admin', hint: 'Link WhatsApp, phone, email and other apps.' },
+      { id: 'agents', label: 'AI helpers', icon: 'bot', minRole: 'manager', hint: 'Set up the AI helpers and what they may do.' },
+      { id: 'automation', label: 'Automations', icon: 'bolt', minRole: 'manager', hint: 'Jobs that run by themselves, like follow-up reminders.' },
+      { id: 'ailab', label: 'AI test lab', icon: 'sliders', minRole: 'manager', hint: 'Try AI tools safely. Nothing is sent to anyone.' },
+      { id: 'security', label: 'Security', icon: 'shieldCheck', minRole: 'admin', hint: 'Safety checks, privacy rules and the record of changes.' },
     ],
   },
 ];
 
+function visibleTabs(ws, role = currentRole()) {
+  return ws.tabs.filter((t) => roleAllows(t.minRole, role));
+}
+
+function visibleWorkspaces(role = currentRole()) {
+  return WORKSPACES.filter((w) => roleAllows(w.minRole, role) && visibleTabs(w, role).length > 0);
+}
+
 function workspaceForRoute(routeName) {
   return WORKSPACES.find((w) => w.tabs.some((t) => t.id === routeName)) || WORKSPACES[0];
+}
+
+function tabForRoute(routeName) {
+  const ws = workspaceForRoute(routeName);
+  return ws.tabs.find((t) => t.id === routeName) || ws.tabs[0];
+}
+
+function hubEntryRoute(ws, role = currentRole()) {
+  const tabs = visibleTabs(ws, role);
+  return tabs.some((t) => t.id === ws.defaultRoute) ? ws.defaultRoute : (tabs[0] || ws.tabs[0]).id;
 }
 
 function currentBadges() {
@@ -619,36 +679,46 @@ function currentBadges() {
 
 function renderSubtabs(routeName) {
   const ws = workspaceForRoute(routeName);
-  const role = (RE.state.me && RE.state.me.user && RE.state.me.user.role) || 'viewer';
   const badges = currentBadges();
-  const visible = ws.tabs.filter((t) => !(t.ownerOnly && role !== 'owner'));
+  const visible = visibleTabs(ws);
   if (visible.length <= 1) return '';
-  return `<nav class="subtabs" aria-label="${esc(ws.label)} sections">
+  return `<nav class="subtabs" aria-label="${esc(ws.label)} pages">
     ${visible.map((t) => {
       const cnt = t.badge ? badges[t.badge] : 0;
-      return `<a class="subtab ${t.id === routeName ? 'active' : ''}" href="#/${esc(t.id)}" data-nav>
+      const on = t.id === routeName;
+      return `<a class="subtab ${on ? 'active' : ''}" href="#/${esc(t.id)}" data-nav ${on ? 'aria-current="page"' : ''}>
         ${icon(t.icon)}<span>${esc(t.label)}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}
       </a>`;
     }).join('')}
   </nav>`;
 }
 
+/* Every page starts the same way: the hub name, one sentence, then the tabs. */
+function pageHeaderHtml(routeName) {
+  const ws = workspaceForRoute(routeName);
+  const tab = tabForRoute(routeName);
+  return `<header class="page-title">
+    <div class="page-title-text"><h1>${esc(ws.label)}</h1>${tab.hint ? `<p class="page-hint">${esc(tab.hint)}</p>` : ''}</div>
+    <div class="page-actions"></div>
+  </header>`;
+}
+
 function renderSkeleton(routeName) {
   return `
+    ${pageHeaderHtml(routeName)}
     ${renderSubtabs(routeName)}
-    <div class="page-head">
-      <div><div class="sk" style="width:220px;height:22px"></div><div class="sk" style="width:340px;height:14px;margin-top:8px"></div></div>
-      <div class="sk" style="width:118px;height:34px"></div>
-    </div>
-    <div class="grid g-4" style="margin-bottom:14px">
-      ${[0, 1, 2, 3].map(() => `<div class="card card-pad"><div class="sk" style="width:90px;height:12px"></div><div class="sk" style="width:110px;height:26px;margin-top:10px"></div><div class="sk" style="width:100%;height:28px;margin-top:12px"></div></div>`).join('')}
-    </div>
-    <div class="card card-pad">
-      ${[0, 1, 2, 3, 4].map(() => `<div class="sk" style="width:100%;height:38px;margin-bottom:10px"></div>`).join('')}
+    <div class="card card-pad" aria-busy="true" aria-label="Loading">
+      ${[0, 1, 2, 3, 4].map(() => '<div class="sk" style="width:100%;height:44px;margin-bottom:10px"></div>').join('')}
     </div>`;
 }
 
 /* --------------------- Persistent App Shell (Mount Once) ----------------- */
+const NEW_MENU = [
+  { act: 'new-lead', icon: 'userPlus', label: 'New lead' },
+  { act: 'schedule-visit', icon: 'calendar', label: 'Site visit' },
+  { act: 'new-task', icon: 'checkCircle', label: 'Task' },
+];
+
 function ensureShell(meta = {}) {
   const me = RE.state.me;
   if (!me) return;
@@ -659,113 +729,229 @@ function ensureShell(meta = {}) {
       <aside class="sidebar" id="sidebar">
         <div class="brandbar">
           <div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></div>
-          <div class="brand-text"><div class="brand-name">Realtor Estates</div><div class="brand-sub">Revenue OS</div></div>
+          <div class="brand-text"><div class="brand-name">Realtor Estates</div><div class="brand-sub" id="shell-ws"></div></div>
         </div>
-        <div class="workspace" id="shell-ws"></div>
-        <nav class="nav" id="shell-nav" aria-label="Primary"></nav>
+        <nav class="nav" id="shell-nav" aria-label="Main menu"></nav>
         <div class="sidebar-foot">
-          <div class="sys-health"><span class="dot" id="live-dot"></span><span id="live-label">Connected · RLS active</span></div>
-          <div class="hr-dark"></div>
-          <button class="nav-item" data-act="install" title="Install PWA">${icon('download')}<span>Install app</span></button>
-          <button class="nav-item" data-act="logout" title="Sign out">${icon('lock')}<span>Sign out</span></button>
+          <div class="sys-health"><span class="dot" id="live-dot"></span><span id="live-label">Online</span></div>
+          <button type="button" class="nav-item" data-act="logout" title="Sign out">${icon('logOut')}<span>Sign out</span></button>
         </div>
       </aside>
       <div class="mobile-backdrop" data-act="toggle-nav"></div>
       <div class="main">
         <header class="topbar">
-          <button class="icon-btn" data-act="toggle-rail" aria-label="Toggle navigation">${icon('sidebarCollapse')}</button>
-          <div class="topbar-titles">
-            <h1 id="topbar-title"></h1>
-            <div class="crumbs" id="topbar-crumb"></div>
-          </div>
-          <button class="searchbox" data-act="palette" aria-label="Command palette">
-            ${icon('search')}<span class="lbl">Jump to lead, deal, unit, tool…</span><kbd>⌘K</kbd>
+          <button type="button" class="icon-btn" data-act="toggle-rail" aria-label="Show or hide the menu">${icon('menu')}</button>
+          <div class="crumbs" id="topbar-crumb"></div>
+          <button type="button" class="searchbox" data-act="palette" aria-keyshortcuts="Control+K Meta+K">
+            ${icon('search')}<span class="lbl">Search</span><kbd aria-hidden="true">⌘K</kbd>
           </button>
-          <button class="icon-btn" data-act="toggle-theme" id="theme-btn" aria-label="Toggle dark mode">${icon(RE.state.theme === 'dark' ? 'sun' : 'moon')}</button>
-          <button class="icon-btn" data-act="goto" data-route="learning" id="bell-btn" aria-label="Approvals">${icon('bell')}</button>
-          <button class="avatar" data-act="goto" data-route="settings" id="avatar-btn" aria-label="Account"></button>
+          <details class="menu" id="new-menu">
+            <summary class="btn primary" aria-label="Create something new">${icon('plus')}<span class="lbl">New</span></summary>
+            <div class="menu-pop" role="menu">${NEW_MENU.map((m) => `<button type="button" class="menu-item" role="menuitem" data-act="${m.act}">${icon(m.icon)}<span>${esc(m.label)}</span></button>`).join('')}</div>
+          </details>
+          <details class="menu" id="account-menu">
+            <summary class="avatar" id="avatar-btn" aria-label="Your account and display"></summary>
+            <div class="menu-pop" role="menu" id="account-pop"></div>
+          </details>
         </header>
         <main class="contentWrap" id="view"></main>
       </div>
     </div>
-    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation"></nav>`;
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Quick menu"></nav>`;
   }
   syncShellChrome(meta);
 }
+
+function accountMenuHtml(me) {
+  const roleName = ROLE_NAMES[me.user.role] || me.user.role;
+  return `<div class="menu-head"><div class="b">${esc(me.user.name)}</div><div class="muted small">${esc(roleName)} · ${esc((me.tenant || {}).name || '')}</div></div>
+    <button type="button" class="menu-item" role="menuitem" data-act="goto" data-route="settings">${icon('user')}<span>My account</span></button>
+    <div class="menu-sep" role="separator"></div>
+    <button type="button" class="menu-item" role="menuitemcheckbox" data-act="toggle-theme" data-pref="theme" aria-checked="false">${icon('moon')}<span>Dark mode</span><span class="switch-state">Off</span></button>
+    <button type="button" class="menu-item" role="menuitemcheckbox" data-act="toggle-text" data-pref="text" aria-checked="false">${icon('textSize')}<span>Larger text</span><span class="switch-state">Off</span></button>
+    <button type="button" class="menu-item" role="menuitemcheckbox" data-act="toggle-transparency" data-pref="transparency" aria-checked="false">${icon('contrast')}<span>Solid backgrounds</span><span class="switch-state">Off</span></button>
+    <div class="menu-sep" role="separator"></div>
+    <button type="button" class="menu-item" role="menuitem" data-act="install">${icon('download')}<span>Install the app</span></button>
+    <button type="button" class="menu-item" role="menuitem" data-act="logout">${icon('logOut')}<span>Sign out</span></button>`;
+}
+
+const MOBILE_TABS = [
+  { route: 'dashboard', ws: 'today', label: 'Today', icon: 'sun', badge: 'sla' },
+  { route: 'inbox', ws: 'messages', label: 'Messages', icon: 'chat', badge: 'inbox' },
+  { route: 'pipeline', ws: 'deals', label: 'Deals', icon: 'kanban' },
+  { route: 'properties', ws: 'properties', label: 'Properties', icon: 'building' },
+];
 
 function syncShellChrome(meta = {}) {
   const me = RE.state.me;
   if (!me || !document.getElementById('shell-root')) return;
   const tenant = me.tenant || {};
   const badges = currentBadges();
+  const role = currentRole();
   const activeWs = workspaceForRoute(RE.state.route);
+  const activeTab = tabForRoute(RE.state.route);
 
   const wsEl = document.getElementById('shell-ws');
-  if (wsEl) {
-    wsEl.innerHTML = `<div class="ws-avatar">${esc(initials(tenant.name))}</div>
-      <div class="ws-meta"><div class="ws-name">${esc(tenant.name)}</div><div class="ws-plan">${esc(tenant.plan || 'growth')} · ${esc(me.user.role)}</div></div>`;
-  }
+  if (wsEl) wsEl.textContent = tenant.name || '';
 
-  const groups = ['Daily Desk', 'Growth & AI', 'Admin'];
   const navEl = document.getElementById('shell-nav');
   if (navEl) {
-    navEl.innerHTML = groups.map((grp) => {
-      const items = WORKSPACES.filter((w) => w.group === grp).map((w) => {
+    const hubs = visibleWorkspaces(role);
+    navEl.innerHTML = ['Daily work', 'Grow', 'Setup'].map((grp) => {
+      const items = hubs.filter((w) => w.group === grp).map((w) => {
         const b = w.badge ? badges[w.badge] : 0;
-        const isAct = w.id === activeWs.id;
-        return `<a class="nav-item ${isAct ? 'active' : ''}" href="#/${esc(w.defaultRoute)}" data-nav ${isAct ? 'aria-current="page"' : ''} title="${esc(w.label)}">
+        const on = w.id === activeWs.id;
+        return `<a class="nav-item ${on ? 'active' : ''}" href="#/${esc(hubEntryRoute(w, role))}" data-nav ${on ? 'aria-current="page"' : ''} title="${esc(w.label)}">
           ${icon(w.icon)}<span>${esc(w.label)}</span>
-          ${b ? `<span class="badge ${w.badge === 'learning' || w.badge === 'sla' ? 'warn' : ''}">${b}</span>` : ''}
+          ${b ? `<span class="badge ${w.badge === 'inbox' ? '' : 'warn'}" aria-label="${b} waiting">${b}</span>` : ''}
         </a>`;
       }).join('');
-      return `<div class="nav-group"><div class="nav-label">${esc(grp)}</div>${items}</div>`;
+      return items ? `<div class="nav-group"><div class="nav-label">${esc(grp)}</div>${items}</div>` : '';
     }).join('');
   }
 
-  if (meta.title !== undefined) {
-    const tEl = document.getElementById('topbar-title');
-    if (tEl) tEl.textContent = meta.title || activeWs.label;
-  }
-  if (meta.crumb !== undefined) {
-    const cEl = document.getElementById('topbar-crumb');
-    if (cEl) cEl.textContent = meta.crumb ? '· ' + meta.crumb : '';
-  }
+  const cEl = document.getElementById('topbar-crumb');
+  if (cEl) cEl.textContent = visibleTabs(activeWs, role).length > 1 ? `${activeWs.label} › ${activeTab.label}` : activeWs.label;
 
-  const bellBtn = document.getElementById('bell-btn');
-  if (bellBtn) bellBtn.innerHTML = `${icon('bell')}${badges.learning ? '<span class="ping"></span>' : ''}`;
   const avBtn = document.getElementById('avatar-btn');
-  if (avBtn) avBtn.textContent = initials(me.user.name);
-  const thBtn = document.getElementById('theme-btn');
-  if (thBtn) thBtn.innerHTML = icon(RE.state.theme === 'dark' ? 'sun' : 'moon');
+  if (avBtn) { avBtn.textContent = initials(me.user.name); avBtn.setAttribute('aria-label', `${initials(me.user.name)} — your account and display`); }
+  const pop = document.getElementById('account-pop');
+  if (pop && !document.getElementById('account-menu')?.open) pop.innerHTML = accountMenuHtml(me);
 
   const mobEl = document.getElementById('mobile-nav');
   if (mobEl) {
-    const mobItems = [
-      { route: 'dashboard', ws: 'today', label: 'Today', icon: 'sun' },
-      { route: 'leads', ws: 'crm', label: 'Leads', icon: 'users' },
-      { route: 'pipeline', ws: 'deals', label: 'Deals', icon: 'kanban' },
-      { route: 'properties', ws: 'inventory', label: 'Units', icon: 'building' },
-    ];
-    mobEl.innerHTML = mobItems.map((m) => `
-      <button type="button" data-act="goto" data-route="${m.route}" class="${activeWs.id === m.ws ? 'active' : ''}">
-        ${icon(m.icon)}<span>${esc(m.label)}</span>
-      </button>`).join('') + `
-      <button type="button" data-act="palette">${icon('search')}<span>Jump</span></button>`;
+    const inBar = MOBILE_TABS.some((m) => m.ws === activeWs.id);
+    mobEl.innerHTML = MOBILE_TABS.map((m) => {
+      const b = m.badge ? badges[m.badge] : 0;
+      const on = activeWs.id === m.ws;
+      return `<button type="button" data-act="goto" data-route="${m.route}" class="${on ? 'active' : ''}" ${on ? 'aria-current="page"' : ''}>
+        ${icon(m.icon)}<span>${esc(m.label)}</span>${b ? `<em class="mbadge" aria-label="${b} waiting">${b}</em>` : ''}
+      </button>`;
+    }).join('') + `<button type="button" data-act="toggle-nav" class="${inBar ? '' : 'active'}">${icon('menu')}<span>More</span></button>`;
   }
+  syncPrefControls();
 }
+
+/* Pages keep their own buttons. The shell shows at most three; with four or
+   more it keeps the main one and one other, and puts the rest under "More".
+   On a phone it shows only the main one next to "More". */
+function placeHeaderActions(host, els) {
+  if (!host || !els.length) return;
+  const isButton = (el) => el.matches('.btn, button');
+  const controls = els.filter((el) => !isButton(el));
+  const buttons = els.filter(isButton);
+  let shown = buttons;
+  let overflow = [];
+  const primary = buttons.filter((el) => el.classList.contains('primary'));
+  const secondary = buttons.filter((el) => !el.classList.contains('primary'));
+  const phone = window.matchMedia && window.matchMedia('(max-width: 680px)').matches;
+  if (phone && primary.length && secondary.length) {
+    // On a phone: the main button, plus "More" for everything else.
+    shown = primary.slice(0, 1);
+    overflow = buttons.filter((el) => !shown.includes(el));
+  } else if (buttons.length > 3) {
+    shown = [...secondary.slice(0, 1), ...primary.slice(0, 1)];
+    overflow = buttons.filter((el) => !shown.includes(el));
+  }
+  controls.forEach((el) => host.appendChild(el));
+  if (overflow.length) host.appendChild(moreMenu(overflow));
+  shown.forEach((el) => host.appendChild(el));
+}
+
+function moreMenu(items) {
+  const d = document.createElement('details');
+  d.className = 'menu';
+  d.innerHTML = `<summary class="btn">${icon('moreHorizontal')}<span>More</span></summary><div class="menu-pop" role="menu"></div>`;
+  const pop = d.querySelector('.menu-pop');
+  items.forEach((el) => {
+    el.classList.remove('btn', 'primary', 'sm', 'xs', 'ghost');
+    el.classList.add('menu-item');
+    el.setAttribute('role', 'menuitem');
+    pop.appendChild(el);
+  });
+  return d;
+}
+
+function closeMenus(except) {
+  document.querySelectorAll('details.menu[open]').forEach((m) => { if (m !== except) m.open = false; });
+}
+
+/* Small accessibility pass after each render:
+   - link every .field label to its control (many forms were written without ids);
+   - scroll areas get a tab stop so keyboard users can scroll them;
+   - clickable non-buttons (inbox threads, list rows) become keyboard buttons,
+     unless they contain their own controls. */
+let a11ySeq = 0;
+function a11yEnhance(root) {
+  if (!root) return;
+  root.querySelectorAll('.field').forEach((f) => {
+    const label = f.querySelector(':scope > label');
+    const ctl = f.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea');
+    if (!label || !ctl || label.htmlFor || label.contains(ctl)) return;
+    if (!ctl.id) ctl.id = `fld-${++a11ySeq}`;
+    label.htmlFor = ctl.id;
+  });
+  root.querySelectorAll('.table-wrap, .threads, .chat-body, .kanban').forEach((el) => {
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+  });
+  root.querySelectorAll('[data-act]').forEach((el) => {
+    if (el.matches('button, a, input, select, textarea, summary, label, option, form, details')) return;
+    if (el.querySelector('button, a[href], input, select, textarea, summary')) return;
+    // Table rows and list items keep their own meaning; they only get a tab stop.
+    if (!el.matches('tr, td, li') && !el.hasAttribute('role')) el.setAttribute('role', 'button');
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
+      && e.target.matches('[data-act][tabindex]:not(button):not(a):not(input):not(select):not(textarea):not(summary)')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
 
 function renderShell(viewHtml, meta = {}) {
   ensureShell(meta);
   const container = document.getElementById('view');
-  if (container) {
-    const sub = renderSubtabs(RE.state.route);
-    container.innerHTML = (viewHtml.includes('class="subtabs"') ? '' : sub) + viewHtml;
-    container.querySelectorAll('table.resp-cards').forEach(table => {
-      const labels = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent);
-      table.querySelectorAll('tbody tr').forEach(tr => Array.from(tr.cells).forEach((td,i) => {
-        if (!td.hasAttribute('data-label')) td.setAttribute('data-label', labels[i] || '');
-      }));
-    });
+  if (!container) return;
+  const routeName = RE.state.route;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = viewHtml;
+  const frag = tpl.content;
+  // Each view may bring its own heading and buttons. The heading is replaced by
+  // the standard one; the buttons move into it.
+  const head = frag.querySelector('.page-head');
+  let actions = [];
+  if (head) {
+    const box = head.querySelector('.actions');
+    if (box) actions = Array.from(box.children);
+    head.remove();
+  }
+  const ownTabs = Boolean(frag.querySelector('.subtabs'));
+  container.innerHTML = pageHeaderHtml(routeName) + (ownTabs ? '' : renderSubtabs(routeName));
+  placeHeaderActions(container.querySelector('.page-actions'), actions);
+  container.appendChild(frag);
+  a11yEnhance(container);
+  container.querySelectorAll('table.resp-cards').forEach((table) => {
+    const labels = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent);
+    table.querySelectorAll('tbody tr').forEach((tr) => Array.from(tr.cells).forEach((td, i) => {
+      if (!td.hasAttribute('data-label')) td.setAttribute('data-label', labels[i] || '');
+    }));
+  });
+}
+
+/* Re-draw the current page in place (no loading skeleton) after a change. */
+async function refreshView() {
+  const name = RE.state.route;
+  const fn = RE.views[name];
+  if (!fn || !RE.state.me) return;
+  try {
+    const out = await fn(RE.state.params);
+    if (RE.state.route !== name) return;
+    RE.state.viewCache.set(`${name}:${(RE.state.params && RE.state.params.id) || ''}`, out);
+    renderShell(out.html, { title: out.title, crumb: out.crumb });
+  } catch (_) {
+    route({ force: true });
   }
 }
 
@@ -789,6 +975,7 @@ function openDrawer({ title, sub = '', body, foot = '' }) {
   </aside>`;
   wrap.addEventListener('click', (e) => { if (e.target === wrap) closeDrawer(); });
   root.appendChild(wrap);
+  a11yEnhance(wrap);
   containDialogFocus(wrap);
 }
 
@@ -809,6 +996,7 @@ function modal({ title, body, foot, wide }) {
   </div>`;
   el.addEventListener('click', (e) => { if (e.target === el) closeModal(); });
   document.body.appendChild(el);
+  a11yEnhance(el);
   containDialogFocus(el);
 }
 
@@ -888,22 +1076,25 @@ function promptStepUp(err) {
 function openPalette() {
   if (RE.state.paletteOpen) return;
   RE.state.paletteOpen = true;
-  const navItems = WORKSPACES.flatMap((w) =>
-    w.tabs.map((t) => ({ label: `${w.label} → ${t.label}`, route: t.id, icon: t.icon }))
-  );
+  const role = currentRole();
+  const navItems = visibleWorkspaces(role).flatMap((w) => {
+    const tabs = visibleTabs(w, role);
+    return tabs.map((t) => ({ label: tabs.length > 1 ? `${w.label} › ${t.label}` : w.label, route: t.id, icon: t.icon }));
+  });
   const actions = [
-    { label: 'Create new buyer lead', act: 'new-lead', icon: 'userPlus' },
-    { label: 'Schedule a site visit', route: 'visits', icon: 'calendar' },
-    { label: 'Open Plot & Unit Availability Matrix', route: 'units', icon: 'grid' },
-    { label: 'Generate Maharashtra Statutory Cost Sheet', act: 'govt-cost-sheet-modal', icon: 'receipt' },
-    { label: 'Simulate Marathi/Hindi AI Voice Call', act: 'voice-test-quick', icon: 'phone' },
-    { label: 'Run REDLINE Security Verification', act: 'run-redline', icon: 'shieldCheck' },
-  ];
+    { label: 'New lead', act: 'new-lead', icon: 'userPlus' },
+    { label: 'Book a site visit', act: 'schedule-visit', icon: 'calendar' },
+    { label: 'New task', act: 'new-task', icon: 'checkCircle' },
+    { label: 'See free plots and flats', route: 'units', icon: 'grid' },
+    { label: 'Make a cost sheet', act: 'govt-cost-sheet-modal', icon: 'receipt' },
+    { label: 'Test an AI call (practice only)', act: 'voice-test-quick', icon: 'phone', minRole: 'manager' },
+    { label: 'Run a security check', act: 'run-redline', icon: 'shieldCheck', minRole: 'admin' },
+  ].filter((a) => roleAllows(a.minRole, role));
   const all = [...actions, ...navItems];
   const el = document.createElement('div');
   el.id = 'palette';
   el.innerHTML = `<div class="palette-box" role="dialog" aria-label="Command palette">
-    <input class="palette-input" id="palette-input" placeholder="Jump to workspace, lead action, cost sheet, unit grid…" autocomplete="off">
+    <input class="palette-input" id="palette-input" placeholder="Search pages and actions…" aria-label="Search pages and actions" autocomplete="off">
     <div class="palette-list" id="palette-list"></div></div>`;
   document.body.appendChild(el);
   const input = el.querySelector('#palette-input');
@@ -912,8 +1103,8 @@ function openPalette() {
   let sel = 0;
   const draw = () => {
     list.innerHTML = filtered
-      .map((it, i) => `<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${all.indexOf(it)}">${icon(it.icon)}<span>${esc(it.label)}</span>${it.route ? `<span class="k">#/${esc(it.route)}</span>` : '<span class="k">Action</span>'}</div>`)
-      .join('') || '<div class="empty">No matching commands</div>';
+      .map((it, i) => `<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${all.indexOf(it)}">${icon(it.icon)}<span>${esc(it.label)}</span>${it.route ? '<span class="k">Page</span>' : '<span class="k">Action</span>'}</div>`)
+      .join('') || '<div class="empty">Nothing found. Try another word.</div>';
   };
   draw();
   input.focus();
@@ -954,78 +1145,79 @@ function stopLiveSync() {
   if (RE.state.pulseTimer) { clearInterval(RE.state.pulseTimer); RE.state.pulseTimer = null; }
 }
 
+function authHeroHtml() {
+  return `<div class="auth-hero">
+      <div class="brandbar" style="padding:0;border:0">
+        <div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></div>
+        <div class="brand-text"><div class="brand-name">Realtor Estates</div><div class="brand-sub">Simple CRM for property sales</div></div>
+      </div>
+      <h1>Sell more property, with less work.</h1>
+      <p>Leads, chats, site visits, plots and paperwork. All in one simple place.</p>
+      <ol class="hero-flow" aria-label="How a sale moves">
+        <li class="step">1. Get a lead</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">2. Show the property</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">3. Agree the price</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">4. Close the sale</li>
+      </ol>
+      <div class="hero-stat">
+        <div><span>Reply fast</span><small>New leads go to the top of your day.</small></div>
+        <div><span>See what is free</span><small>Every plot and flat, live.</small></div>
+        <div><span>AI helps, you decide</span><small>Nothing is sent without a person saying yes.</small></div>
+      </div>
+    </div>`;
+}
+
 function renderAuth(mode = 'login') {
   stopLiveSync();
   closeDrawer();
   closeModal();
   const app = document.getElementById('app');
   if (RE.state.mfa) return renderAuthMfa();
+  const login = mode === 'login';
   app.innerHTML = `
   <div class="auth-split">
-    <div class="auth-hero">
-      <div class="brandbar" style="padding:0;border:0">
-        <div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></div>
-        <div class="brand-text"><div class="brand-name">Realtor Estates</div><div class="brand-sub">Revenue OS</div></div>
-      </div>
-      <h1>From first portal enquiry to registered sale deed.</h1>
-      <p>Manage buyers, speed-to-lead SLAs, site visits, live plot &amp; tower inventory, statutory cost sheets, channel partners, and human-governed AI agents in one calm daily workspace.</p>
-      <div class="hero-flow">
-        <span class="step">1. Enquiry</span><span class="arr">→</span>
-        <span class="step">2. Site Visit</span><span class="arr">→</span>
-        <span class="step">3. 48h Hold</span><span class="arr">→</span>
-        <span class="step">4. Cost Sheet</span><span class="arr">→</span>
-        <span class="step">5. Index-II</span>
-      </div>
-      <div class="hero-badges">
-        <span class="chip">MahaRERA + 7/12 Vault</span><span class="chip">WhatsApp &amp; Voice AI</span>
-        <span class="chip">DPDP Consent-First</span><span class="chip">Postgres RLS Isolated</span>
-      </div>
-      <div class="hero-stat">
-        <div><span>&lt; 90s</span><small>speed-to-lead SLA target</small></div>
-        <div><span>5</span><small>asset categories supported</small></div>
-        <div><span>100%</span><small>human-gated AI approvals</small></div>
-      </div>
-    </div>
+    ${authHeroHtml()}
     <main class="auth-panel">
       <div class="auth-card">
-        <h2>${mode === 'login' ? 'Sign in to workspace' : 'Create your brokerage workspace'}</h2>
-        <p class="muted small">${mode === 'login' ? 'Enter your credentials or launch an instant role demo below.' : 'Provision an isolated multi-tenant workspace in seconds.'}</p>
-        <div class="auth-tabs" role="tablist">
-          <button type="button" class="${mode === 'login' ? 'active' : ''}" data-act="auth-mode" data-mode="login">Sign in</button>
-          <button type="button" class="${mode === 'signup' ? 'active' : ''}" data-act="auth-mode" data-mode="signup">Create workspace</button>
+        <h2>${login ? 'Sign in' : 'Start your business account'}</h2>
+        <p class="muted">${login ? 'Use your work email and password.' : 'It takes about a minute.'}</p>
+        <div class="auth-tabs" role="tablist" aria-label="Sign in or sign up">
+          <button type="button" class="${login ? 'active' : ''}" data-act="auth-mode" data-mode="login">Sign in</button>
+          <button type="button" class="${login ? '' : 'active'}" data-act="auth-mode" data-mode="signup">New business</button>
         </div>
-        <form data-form="${mode === 'login' ? 'login' : 'signup'}" autocomplete="on">
-          ${mode === 'signup' ? `<div class="field"><label for="org">Brokerage / Developer name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers"></div>
-          <div class="field"><label for="nm">Your full name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh"></div>` : ''}
+        <form data-form="${login ? 'login' : 'signup'}" autocomplete="on">
+          ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers"></div>
+          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh"></div>`}
           <div class="field"><label for="email">Work email</label>
-            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${mode === 'login' ? 'owner@realtorestates.app' : ''}" placeholder="owner@yourcompany.in"></div>
+            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in"></div>
           <div class="field"><label for="pw">Password</label>
             <div class="pw-wrap">
-              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" value="${mode === 'login' ? 'Demo@12345!' : ''}">
+              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
-            <div class="hint">${mode === 'signup' ? 'Minimum 10 characters · scrypt-hashed with per-user salt.' : 'HttpOnly revocable session · automatic token refresh.'}</div>
+            ${login ? '' : '<div class="hint">At least 10 characters.</div>'}
           </div>
-          <button class="btn primary" type="submit" style="width:100%;padding:10px 14px;font-size:13.5px">${mode === 'login' ? 'Sign in to workspace' : 'Create workspace'}</button>
+          <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
         </form>
-        ${mode === 'login' ? `<div class="demo-creds">
-          <div class="xs b" style="text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">1-Click Role Switcher (Demo Workspace)</div>
+        ${login ? `<div class="demo-creds">
+          <div class="demo-title">Try the demo as</div>
           <div class="role-grid">
             <button type="button" class="role-btn" data-act="quick-login" data-email="owner@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Owner</strong><span>Full access &amp; PII</span>
+              <strong>Owner</strong><span>Sees everything</span>
             </button>
             <button type="button" class="role-btn" data-act="quick-login" data-email="manager@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Manager</strong><span>Sales &amp; approvals</span>
+              <strong>Manager</strong><span>Sales and approvals</span>
             </button>
             <button type="button" class="role-btn" data-act="quick-login" data-email="agent@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Field Agent</strong><span>Masked PII</span>
+              <strong>Sales agent</strong><span>Phone numbers hidden</span>
             </button>
           </div>
-          <div class="row wrap" style="margin-top:10px;justify-content:space-between">
-            <a class="xs" href="/cp.html">Channel Partner Portal →</a>
-            <a class="xs" href="/site" target="_blank" rel="noopener">Public Buyer Site →</a>
+          <div class="row wrap" style="margin-top:12px;justify-content:space-between">
+            <a href="/cp.html">Partner sign-in →</a>
+            <a href="/site" target="_blank" rel="noopener">Public website →</a>
           </div>
-        </div>` : `<div class="demo-creds"><b>Testing the seeded demo?</b> Switch to <b>Sign in</b> above to explore 100 seeded leads, deals, plots, and AI agents immediately.</div>`}
+        </div>` : '<div class="demo-creds">Just looking? Choose <b>Sign in</b> above to try the demo.</div>'}
+        <p class="auth-note">We only contact buyers who said yes. AI helpers always say they are AI.</p>
       </div>
     </main>
   </div>`;
@@ -1036,18 +1228,11 @@ function renderAuthMfa() {
   const st = RE.state.mfa;
   app.innerHTML = `
   <div class="auth-split">
-    <div class="auth-hero">
-      <div class="brandbar" style="padding:0;border:0">
-        <div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></div>
-        <div class="brand-text"><div class="brand-name">Realtor Estates</div><div class="brand-sub">Revenue OS</div></div>
-      </div>
-      <h1>Two-factor verification active.</h1>
-      <p>Your password was accepted. Enter the 6-digit code from your authenticator app within ${Math.round((st.expires_in || 300) / 60)} minutes to open the workspace.</p>
-    </div>
+    ${authHeroHtml()}
     <main class="auth-panel">
       <div class="auth-card">
-        <h2>${st.recovery ? 'Enter recovery code' : 'Two-step verification'}</h2>
-        <p class="muted small">Signing in as <b>${esc(st.user_hint || '')}</b></p>
+        <h2>${st.recovery ? 'Enter a recovery code' : 'One more step'}</h2>
+        <p class="muted">Signing in as <b>${esc(st.user_hint || '')}</b>. Type the 6-digit code from your authenticator app.</p>
         <form data-form="mfa" style="margin-top:14px">
           <div class="field">
             <label for="code">${st.recovery ? 'Recovery code' : '6-digit authenticator code'}</label>
@@ -1055,7 +1240,7 @@ function renderAuthMfa() {
                    autocomplete="one-time-code" inputmode="${st.recovery ? 'text' : 'numeric'}"
                    ${st.recovery ? 'placeholder="XXXXX-XXXXX"' : 'placeholder="123456" maxlength="6" pattern="[0-9]{6}"'} autofocus>
           </div>
-          <button class="btn primary" type="submit" style="width:100%;padding:10px">Verify &amp; open workspace</button>
+          <button class="btn primary block" type="submit">Continue</button>
         </form>
         <p class="xs muted" style="margin-top:12px">
           <a href="#" data-act="mfa-recovery" data-on="${st.recovery ? '0' : '1'}">${st.recovery ? 'Use authenticator code' : 'Use a recovery code'}</a>
@@ -1154,8 +1339,7 @@ function applyBootstrapState(b) {
   RE.state.slaOverdue = (b.sla && b.sla.overdue) || 0;
   const label = document.getElementById('live-label');
   if (label) {
-    const agCnt = (b.agents || []).filter((a) => a.status === 'active').length;
-    label.textContent = `Live · ${agCnt} agents · ${RE.state.pending} approvals`;
+    label.textContent = 'Online';
   }
   const dot = document.getElementById('live-dot');
   if (dot) dot.className = 'dot';
@@ -1177,7 +1361,7 @@ function startLiveSync() {
         RE.state.pending = d.pending_approvals || 0;
         syncShellChrome({});
         const label = document.getElementById('live-label');
-        if (label) label.textContent = `Live · ${d.agents_active} agents · ${d.pending_approvals} approvals`;
+        if (label) label.textContent = 'Online';
       } catch (_) {}
     };
     es.onerror = () => {
@@ -1204,15 +1388,14 @@ async function route(opts = {}) {
   RE.state.params = { id: rest[0] };
   if (!RE.state.me) return renderAuth();
 
-  const viewFn = RE.views[name] || (async () => ({ title: 'Section not found', crumb: '', html: '<div class="card card-pad"><h1>Section not found</h1><a href="#/dashboard" data-nav>Return to Today</a></div>' }));
-  const ws = workspaceForRoute(name);
-  const tabMeta = ws.tabs.find((t) => t.id === name) || { label: ws.label };
+  const viewFn = RE.views[name] || (async () => ({ title: 'Page not found', crumb: '', html: '<div class="card card-pad"><h2>Page not found</h2><p class="muted" style="margin:8px 0 14px">This link does not go anywhere any more.</p><a class="btn primary" href="#/dashboard" data-nav>Go to Today</a></div>' }));
   const cacheKey = `${name}:${rest[0] || ''}`;
   const mySeq = ++routeSeq;
 
   // 1. Immediate 0ms visual feedback: mount shell, highlight tab, show cached or skeleton
   document.getElementById('sidebar')?.classList.remove('open');
-  ensureShell({ title: tabMeta.label, crumb: ws.label });
+  ensureShell({});
+  syncShellChrome({});
 
   const cachedView = !opts.force && RE.state.viewCache.get(cacheKey);
   if (cachedView) {
@@ -1238,9 +1421,11 @@ async function route(opts = {}) {
     if (mySeq !== routeSeq || !RE.state.me) return;
     const c = document.getElementById('view');
     if (c && !cachedView) {
-      c.innerHTML = `${renderSubtabs(name)}<div class="card card-pad"><h2>Could not load this section</h2>
-        <p class="muted small" style="margin-top:6px">${esc(err.message || 'Temporary network error.')}</p>
-        <button class="btn primary sm" data-act="reload">${icon('refresh')}Retry now</button></div>`;
+      const blocked = err && err.status === 403;
+      c.innerHTML = `${pageHeaderHtml(name)}${renderSubtabs(name)}<div class="card card-pad">
+        <h2>${blocked ? 'This page is not open for your role' : "Couldn't open this page"}</h2>
+        <p class="muted" style="margin:8px 0 14px">${esc(blocked ? 'Ask the owner of your workspace if you need it.' : (err && err.message) || 'Check your internet and try again.')}</p>
+        <button class="btn primary" data-act="reload">${icon('refresh')}Try again</button></div>`;
     }
   } finally {
     if (mySeq === routeSeq) setNavLoading(false);
@@ -1292,6 +1477,12 @@ async function boot() {
 
 /* --------------------------- Delegated Events ---------------------------- */
 document.addEventListener('click', (e) => {
+  // Small pop-up menus close when you click outside them or pick an item.
+  const inMenu = e.target.closest('details.menu');
+  closeMenus(inMenu);
+  if (inMenu && e.target.closest('.menu-item') && !e.target.closest('[data-pref]')) {
+    setTimeout(() => { inMenu.open = false; }, 0);
+  }
   const nav = e.target.closest('a[data-nav]');
   if (nav) {
     e.preventDefault();
@@ -1317,11 +1508,15 @@ document.addEventListener('click', (e) => {
     }
     return;
   }
-  if (act === 'toggle-theme') {
-    RE.state.theme = RE.state.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', RE.state.theme);
-    try { localStorage.setItem('re_theme', RE.state.theme); } catch (_) {}
-    syncShellChrome({});
+  if (act === 'toggle-theme') return togglePref('theme');
+  if (act === 'toggle-text') return togglePref('text');
+  if (act === 'toggle-transparency') return togglePref('transparency');
+  if (act === 'scroll-to') {
+    const target = document.getElementById(el.dataset.target || '');
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+    }
     return;
   }
   if (act === 'toggle-pw') {
@@ -1403,7 +1598,7 @@ document.addEventListener('submit', async (e) => {
       invalidateCaches();
       // Immediate entry using returned user/tenant — zero extra /auth/me wait!
       RE.state.me = { user: res.user, tenant: res.tenant };
-      ensureShell({ title: 'Action Desk', crumb: 'Today' });
+      ensureShell({});
       startLiveSync();
       const targetHash = '#/dashboard';
       if (location.hash !== targetHash) location.hash = targetHash;
@@ -1433,7 +1628,7 @@ document.addEventListener('submit', async (e) => {
       toast(`Welcome back, ${res.user.name.split(' ')[0]}`, 'ok');
     } catch (err) {
       toast(err.message, 'err');
-      if (btn) { btn.disabled = false; btn.textContent = 'Verify & open workspace'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Continue'; }
       form.querySelector('input')?.select?.();
     }
     return;
@@ -1464,10 +1659,15 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return openPalette();
   }
-  if (e.key === 'Escape') { closePalette(); closeModal(); closeDrawer(); }
+  if (e.key === 'Escape') { closeMenus(); closePalette(); closeModal(); closeDrawer(); }
 });
 
-window.addEventListener('hashchange', () => route());
+window.addEventListener('hashchange', () => { closeMenus(); route(); });
+// Only one pop-up menu open at a time (the toggle event does not bubble).
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (d && d.matches && d.matches('details.menu') && d.open) closeMenus(d);
+}, true);
 document.addEventListener('DOMContentLoaded', () => { if (window.RE_BOOT !== false) boot(); });
 
 /* ---------------- Offline Field-Agent Outbox (v1.32.0) ---------------- */

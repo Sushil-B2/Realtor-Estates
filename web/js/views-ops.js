@@ -3,6 +3,21 @@
    ========================================================================== */
 'use strict';
 
+/* History lines are stored in system words ("outbound call · no_answer").
+   Show them in everyday words; unknown lines are shown unchanged. */
+const CHANNEL_NAMES = { whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Call', email: 'Email', web: 'Website', instagram: 'Instagram', facebook: 'Facebook' };
+const channelName = (c) => CHANNEL_NAMES[String(c || '').toLowerCase()] || String(c || '');
+const CALL_RESULT = { answered: 'you talked', missed: 'missed', no_answer: 'no answer', voicemail: 'left a voicemail', busy: 'line busy' };
+function plainHistory(text) {
+  const t = String(text || '');
+  const m = /^(outbound|inbound|out|in)\s+call\s*·\s*([a-z_]+)(.*)$/i.exec(t);
+  if (m) {
+    const who = /^out/i.test(m[1]) ? 'You called' : 'They called';
+    return `${who} · ${CALL_RESULT[m[2].toLowerCase()] || m[2].replace(/_/g, ' ')}${m[3] || ''}`;
+  }
+  return t.replace(/\bno_answer\b/g, 'no answer');
+}
+
 /* ------------------------------- dashboard ------------------------------- */
 RE.views.dashboard = async () => {
   const b = await api('/api/v1/bootstrap');
@@ -28,7 +43,6 @@ RE.views.dashboard = async () => {
         <div class="sub">Every department, one roof. ${fmtNum(k.open_deals)} open deals worth ${fmtMoney(k.pipeline_value)} · ${k.consent_gap} contacts awaiting consent.</div>
       </div>
       <div class="actions">
-        <button class="btn" data-act="run-redline">${icon('shield')}Run REDLINE</button>
         <button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button>
       </div>
     </div>
@@ -37,13 +51,13 @@ RE.views.dashboard = async () => {
       ${kpiCard('Leads · 30 days', fmtNum(k.leads_30d), leadDelta, s.leads.slice(-8), 'Lead volume', '#4f46e5')}
       ${kpiCard('Site visits', fmtNum(k.site_visits_30d), 8.4, s.site_visits.slice(-8), `${pct(k.site_visits_30d / Math.max(1, k.leads_30d))} of leads`, '#0e7490')}
       ${kpiCard('Bookings', fmtNum(k.bookings_30d), 12.1, s.bookings.slice(-8), `${fmtMoney(k.won_value)} booked`, '#059669')}
-      ${kpiCard('Revenue · 30d', fmtMoney(k.revenue_30d), 9.7, s.revenue.slice(-8), 'recognised', '#7c3aed')}
+      ${kpiCard('Revenue · 30 days', fmtMoney(k.revenue_30d), 9.7, s.revenue.slice(-8), 'earned', '#7c3aed')}
     </div>
 
     <div class="grid g-2-1" style="margin-bottom:14px">
       <div class="card">
-        <div class="card-head"><h2>Demand engine</h2><span class="chip grey">12 months</span>
-          <div class="right"><a class="btn sm ghost" href="#/analytics">Open analytics ${icon('arrowRight')}</a></div></div>
+        <div class="card-head"><h2>Leads, visits and bookings</h2><span class="chip grey">12 months</span>
+          <div class="right"><a class="btn sm ghost" href="#/analytics">See forecast ${icon('arrowRight')}</a></div></div>
         <div class="card-body">${areaChart([
           { name: 'Leads', values: s.leads, color: '#4f46e5', fill: true },
           { name: 'Site visits', values: s.site_visits, color: '#059669' },
@@ -56,25 +70,25 @@ RE.views.dashboard = async () => {
         <div class="card-body">
           ${[
             ['Site visits booked', ov.today.site_visits_booked, 'target 8'],
-            ['AI calls placed', ov.today.ai_calls_placed, 'p95 1.8s'],
-            ['WhatsApp sent', ov.today.whatsapp_sent, 'templates only'],
+            ['AI calls made', ov.today.ai_calls_placed, ''],
+            ['WhatsApp messages sent', ov.today.whatsapp_sent, 'approved texts'],
             ['Price holds expiring', ov.today.holds_expiring, 'act now'],
             ['Tasks due', ov.today.tasks_due, 'today'],
           ].map(([l, v, m]) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
             <span class="muted small">${esc(l)}</span><span class="spacer"></span>
             <span class="b num">${esc(v)}</span><span class="xs muted" style="width:70px;text-align:right">${esc(m)}</span></div>`).join('')}
           <div class="divider"></div>
-          <div class="row small"><span class="muted">Median first response</span><span class="spacer"></span><span class="b">${k.median_first_response_s}s</span></div>
-          <div class="row small" style="margin-top:6px"><span class="muted">AI-handled conversations</span><span class="spacer"></span><span class="b">${pct(k.ai_handled_pct)}</span></div>
+          <div class="row small"><span class="muted">Usual first reply</span><span class="spacer"></span><span class="b">${k.median_first_response_s}s</span></div>
+          <div class="row small" style="margin-top:6px"><span class="muted">Chats answered by AI</span><span class="spacer"></span><span class="b">${pct(k.ai_handled_pct)}</span></div>
         </div>
       </div>
     </div>
 
     <div class="grid g-3" style="margin-bottom:14px">
       <div class="card">
-        <div class="card-head"><h2>Conversion funnel</h2></div>
+        <div class="card-head"><h2>From lead to booking</h2></div>
         <div class="card-body">
-          ${ov.series.funnel.map((f, i, arr) => barRow(f.stage, f.count, arr[0].count, ['#4f46e5','#6366f1','#818cf8','#22d3ee','#10b981','#059669'][i])).join('')}
+          ${ov.series.funnel.map((f, i, arr) => barRow(STAGE_LABEL[f.stage] || f.stage, f.count, arr[0].count, ['#4f46e5','#6366f1','#818cf8','#22d3ee','#10b981','#059669'][i])).join('')}
           <div class="divider"></div>
           <div class="row small"><span class="muted">Lead → visit</span><span class="spacer"></span><b>${pct(ov.series.funnel[3].count / ov.series.funnel[0].count)}</b></div>
           <div class="row small" style="margin-top:6px"><span class="muted">Visit → booking</span><span class="spacer"></span><b>${pct(ov.series.funnel[5].count / ov.series.funnel[3].count)}</b></div>
@@ -82,13 +96,13 @@ RE.views.dashboard = async () => {
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>AI workforce</h2><span class="chip brand">${agents.agents.length} agents</span>
-          <div class="right"><a class="btn sm ghost" href="#/agents">Manage</a></div></div>
+        <div class="card-head"><h2>AI helpers</h2><span class="chip brand">${agents.agents.length}</span>
+          <div class="right"><a class="btn sm ghost" href="#/agents">Open</a></div></div>
         <div class="card-body">
           ${agents.agents.slice(0, 5).map((a) => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--border)">
             <span class="agent-avatar" style="width:26px;height:26px;font-size:10px;background:${colorFor(a.name)}">${esc(initials(a.name))}</span>
             <div style="min-width:0"><div class="small b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.name.split('—')[0])}</div>
-              <div class="xs muted">${esc(a.department)} · ${fmtNum(a.runs)} runs</div></div>
+              <div class="xs muted">${esc(a.department)} · ${fmtNum(a.runs)} jobs done</div></div>
             <span class="spacer"></span>
             <span class="xs num b" style="color:var(--emerald)">${pct(a.success_rate)}</span>
           </div>`).join('')}
@@ -96,38 +110,38 @@ RE.views.dashboard = async () => {
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Human guardrail queue</h2><span class="chip amber">${pending.length}</span>
-          <div class="right"><a class="btn sm ghost" href="#/learning">Review</a></div></div>
+        <div class="card-head"><h2>Waiting for your OK</h2><span class="chip amber">${pending.length}</span>
+          <div class="right"><a class="btn sm ghost" href="#/learning">Open Approvals</a></div></div>
         <div class="card-body">
           ${pending.length ? pending.slice(0, 3).map((p) => `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
             <div class="small b">${esc(p.title)}</div>
-            <div class="xs muted" style="margin:3px 0 6px">${esc(p.agent_name || 'agent')} · risk ${esc(p.risk)}</div>
+            <div class="xs muted" style="margin:3px 0 6px">${esc(p.agent_name || 'helper')} · risk: ${esc(p.risk)}</div>
             <div class="row">
               <button class="btn sm" data-act="decide" data-id="${esc(p.id)}" data-decision="approve">${icon('check')}Approve</button>
               <button class="btn sm ghost" data-act="decide" data-id="${esc(p.id)}" data-decision="reject">Reject</button>
-            </div></div>`).join('') : '<div class="empty">Nothing waiting. Every learned skill has been reviewed.</div>'}
+            </div></div>`).join('') : '<div class="empty">Nothing waiting.</div>'}
         </div>
       </div>
     </div>
 
     <div class="grid g-2-1">
       <div class="card">
-        <div class="card-head"><h2>Source economics</h2><span class="sub">last 12 months</span></div>
+        <div class="card-head"><h2>Where leads come from</h2><span class="sub">last 12 months</span></div>
         <div class="table-wrap"><table class="data resp-cards">
-          <thead><tr><th>Source</th><th>Leads</th><th>CPL</th><th>Conversion</th><th>CAC</th><th></th></tr></thead>
+          <thead><tr><th>Source</th><th>Leads</th><th><abbr title="Cost per lead">Cost / lead</abbr></th><th>Became buyers</th><th><abbr title="Cost to get one buyer">Cost / buyer</abbr></th><th>Advice</th></tr></thead>
           <tbody>${ov.series.sources.map((s2) => {
             const cac = s2.cpl && s2.conversion ? Math.round(s2.cpl / s2.conversion) : 0;
             return `<tr><td class="cell-strong">${esc(s2.name)}</td><td class="num">${fmtNum(s2.leads)}</td>
               <td class="num">${s2.cpl ? '₹' + fmtNum(s2.cpl) : '—'}</td>
               <td class="num">${pct(s2.conversion)}</td>
               <td class="num ${cac && cac < 12000 ? 'delta-up' : cac ? 'delta-down' : ''}">${cac ? '₹' + fmtNum(cac) : '—'}</td>
-              <td><span class="chip ${s2.conversion > 0.18 ? 'green' : s2.conversion > 0.1 ? 'blue' : 'amber'}">${s2.conversion > 0.18 ? 'scale' : s2.conversion > 0.1 ? 'hold' : 'fix'}</span></td></tr>`;
+              <td><span class="chip ${s2.conversion > 0.18 ? 'green' : s2.conversion > 0.1 ? 'blue' : 'amber'}">${s2.conversion > 0.18 ? 'Spend more' : s2.conversion > 0.1 ? 'Keep' : 'Fix'}</span></td></tr>`;
           }).join('')}</tbody>
         </table></div>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Next actions</h2><span class="chip grey">${tasks.tasks.filter((t) => !t.done).length} open</span></div>
+        <div class="card-head"><h2>To-do</h2><span class="chip grey">${tasks.tasks.filter((t) => !t.done).length} open</span></div>
         <div class="card-body">
           ${tasks.tasks.filter((t) => !t.done).slice(0, 5).map((t) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
             <button class="icon-btn" data-act="complete-task" data-id="${esc(t.id)}" title="Mark done" style="width:24px;height:24px">${icon('check')}</button>
@@ -157,66 +171,68 @@ RE.views.leads = async () => {
   RE.state.tenant = tenant;
   const stages = ['', 'new', 'contacted', 'qualified', 'site_visit', 'negotiation', 'won'];
   const visibleContacts = filterLeadContacts(res.contacts, RE.state.leadStage, RE.state.leadQuery);
+  const consented = res.contacts.filter((c) => c.consent && c.consent.status === 'granted').length;
   return {
-    title: 'Leads & CRM',
-    crumb: `${res.count} contacts · PII masked by role`,
+    title: 'All contacts',
+    crumb: `${res.count} contacts`,
     html: `
     <div class="page-head">
-      <div><h1>Leads &amp; CRM</h1>
-        <div class="sub">Consent-gated contact records. Phone and email are encrypted at rest and masked unless your role holds <code>pii:read</code>.</div></div>
+      <div><h1>All contacts</h1></div>
       <div class="actions">
-        <button class="btn" data-act="scrape-modal">${icon('search')}Extract leads</button>
-        <button class="btn" data-act="import-csv">${icon('download')}Import CSV</button>
+        <button class="btn" data-act="import-csv">${icon('upload')}Import</button>
+        <button class="btn" data-act="scrape-modal">${icon('search')}Find leads</button>
         <button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:14px">
-      <div class="card-head" style="flex-wrap:wrap;gap:10px">
-        <input class="input" id="lead-search" aria-label="Search contacts" placeholder="Search name, city, requirement…" style="max-width:280px" value="${esc(RE.state.leadQuery || '')}">
-        <div class="row wrap" id="stage-filter">
-          ${stages.map((s) => `<button class="chip ${(RE.state.leadStage || '') === s ? 'brand' : ''}" data-act="filter-stage" data-stage="${s}">${s ? esc(STAGE_LABEL[s]) : 'All'}</button>`).join('')}
+    <div class="card list-card">
+      <div class="list-tools">
+        <input class="input search" id="lead-search" type="search" aria-label="Search contacts" placeholder="Search by name, city or need" value="${esc(RE.state.leadQuery || '')}">
+        <div class="seg" id="stage-filter" role="group" aria-label="Show contacts at this step">
+          ${stages.map((s) => `<button type="button" class="seg-btn ${(RE.state.leadStage || '') === s ? 'on' : ''}" aria-pressed="${(RE.state.leadStage || '') === s ? 'true' : 'false'}" data-act="filter-stage" data-stage="${s}">${s ? esc(STAGE_LABEL[s]) : 'All'}</button>`).join('')}
         </div>
-        <span class="right chip grey" id="lead-count">${visibleContacts.length} shown</span>
+        <span class="right muted" id="lead-count">${visibleContacts.length} shown</span>
       </div>
       <div class="table-wrap"><table class="data resp-cards" id="lead-table">
-        <thead><tr><th>Lead</th><th>Score</th><th>Stage</th><th>Source</th><th>Budget</th><th>Consent</th><th>Last touch</th><th></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">How warm</th><th scope="col">Step</th><th scope="col">Budget</th><th scope="col">OK to contact</th><th scope="col">Last contact</th></tr></thead>
         <tbody>${leadRows(visibleContacts)}</tbody>
       </table></div>
     </div>
 
-    <div class="grid g-3">
-      <div class="card card-pad">
-        <h2>Consent posture</h2>
-        <p class="small muted" style="margin-top:6px">Outbound calls and messages are blocked unless consent status is <b>granted</b> — server-side, not a UI warning.</p>
-        <div class="progress" style="margin:12px 0 8px"><span style="width:${Math.round((res.contacts.filter((c) => c.consent && c.consent.status === 'granted').length / Math.max(1, res.contacts.length)) * 100)}%"></span></div>
-        <div class="xs muted">${res.contacts.filter((c) => c.consent && c.consent.status === 'granted').length} of ${res.contacts.length} contacts contactable (DPDP §6)</div>
+    <details class="more-info">
+      <summary>How contact details are kept safe</summary>
+      <div class="more-body grid g-3">
+        <div><h3>Consent first</h3><p class="muted">${consented} of ${res.contacts.length} contacts said yes to being contacted. The app will not message or call anyone else.</p></div>
+        <div><h3>How warm is worked out</h3><p class="muted">Each lead gets a score from where they came from, how recent they are, their budget and what they asked for.</p>
+          <button class="btn sm" data-act="show-scoring">${icon('eye')}See the scores</button></div>
+        <div><h3>No double entries</h3><p class="muted">Phone numbers are checked without being shown, so the same buyer is not added twice.</p></div>
       </div>
-      <div class="card card-pad">
-        <h2>Scoring model</h2>
-        <p class="small muted" style="margin-top:6px">Explainable additive model (re-score-v4): source weight, recency, consent, budget fit, intent tags, inventory gap.</p>
-        <button class="btn sm" data-act="show-scoring" style="margin-top:10px">${icon('eye')}Inspect drivers</button>
-      </div>
-      <div class="card card-pad">
-        <h2>Dedupe protection</h2>
-        <p class="small muted" style="margin-top:6px">Phone numbers are stored as an HMAC blind index, so dedupe works without decrypting anything.</p>
-        <div class="mono xs" style="margin-top:10px;background:var(--surface-2);padding:8px;border-radius:8px;word-break:break-all">${esc((res.contacts[0] && res.contacts[0].phone) || '')}</div>
-      </div>
-    </div>`,
+    </details>`,
   };
 };
 
+/* Hot, warm or cool from the lead score (75+ hot, 55+ warm). Words and colour together. */
+function leadBand(score) {
+  const s = Number(score) || 0;
+  if (s >= 75) return { tone: 'green', label: 'Hot' };
+  if (s >= 55) return { tone: 'amber', label: 'Warm' };
+  return { tone: 'grey', label: 'Cool' };
+}
+
 function leadRows(contacts) {
-  return contacts.map((c) => `<tr data-act="open-lead" data-id="${esc(c.id)}">
-    <td><div class="cell-strong">${esc(c.name)}</div><div class="cell-sub">${esc(c.city || '—')} · ${esc(c.requirement || '—')}</div></td>
-    <td><span class="score-pill ${c.score >= 75 ? 'a' : c.score >= 55 ? '' : 'c'}">${esc(c.score)}</span></td>
+  return contacts.map((c) => {
+    const band = leadBand(c.score);
+    const ok = c.consent && c.consent.status === 'granted';
+    const sub = [c.city, c.requirement, c.source ? `from ${c.source}` : ''].filter(Boolean).join(' · ');
+    return `<tr data-act="open-lead" data-id="${esc(c.id)}">
+    <td class="primary-cell"><div class="cell-strong">${esc(c.name)}</div><div class="cell-sub">${esc(sub || '—')}</div></td>
+    <td><span class="band"><span class="tdot ${band.tone}" aria-hidden="true"></span>${band.label} <span class="muted">${esc(c.score)}</span></span></td>
     <td>${stageChip(c.stage)}</td>
-    <td><div class="small">${esc(c.source)}</div><div class="cell-sub">${esc(c.phone)}</div></td>
     <td class="num">${c.budget_max ? fmtMoney(c.budget_max) : '—'}</td>
-    <td>${c.consent && c.consent.status === 'granted' ? '<span class="chip green">granted</span>' : '<span class="chip amber">pending</span>'}</td>
-    <td class="small muted">${timeAgo(c.last_activity_at)}</td>
-    <td><span class="chip ${c.intent === 'high' ? 'red' : c.intent === 'medium' ? 'amber' : 'grey'}">${esc(c.intent || '—')}</span></td>
-  </tr>`).join('') || '<tr><td colspan="8" class="empty">No contacts match.</td></tr>';
+    <td>${ok ? '<span class="chip green">Yes</span>' : '<span class="chip amber">Not yet</span>'}</td>
+    <td class="muted">${timeAgo(c.last_activity_at)}</td>
+  </tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty">No contacts match. Try another word or step.</td></tr>';
 }
 
 function filterLeadContacts(contacts, stage, query) {
@@ -252,39 +268,92 @@ RE.views.pipeline = async () => {
   RE.state.pipeline = p;
   const total = Object.values(p.columns).flat();
   return {
-    title: 'Pipeline',
-    crumb: `${total.length} deals · ${fmtMoney(p.total_value)} weighted ${fmtMoney(total.reduce((s, d) => s + (d.value * (d.probability || 0)) / 100, 0))}`,
+    title: 'Deal board',
+    crumb: `${total.length} deals`,
     html: `
     <div class="page-head">
-      <div><h1>Pipeline</h1><div class="sub">Stage changes cascade to the CRM and the audit log. Probability is recomputed server-side.</div></div>
-      <div class="actions"><a class="btn" href="/crm.html">Vertical desk</a>
-        <button class="btn" data-act="govt-revenue-vault-modal">7/12 &amp; APF Vault</button>
-        <button class="btn" data-act="govt-cost-sheet-modal">Statutory Cost Sheet</button>
-        <button class="btn" data-act="new-task">${icon('plus')}Task</button>
-        <button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
+      <div><h1>Deal board</h1></div>
+      <div class="actions">
+        <button class="btn" data-act="new-task">${icon('plus')}To-do</button>
+        <button class="btn" data-act="govt-cost-sheet-modal">${icon('receipt')}Cost sheet</button>
+        <button class="btn" data-act="govt-revenue-vault-modal">${icon('fileCheck')}Land papers</button>
+        <a class="btn" href="/crm.html">${icon('externalLink')}Classic desk</a>
+        <button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button>
+      </div>
     </div>
-    <div class="kanban">
+    <p class="board-sum">${fmtNum(total.length)} deals · ${fmtMoney(p.total_value)} in total</p>
+    <div class="kanban" id="deal-board">
       ${p.stages.map((s) => {
         const cards = p.columns[s] || [];
-        return `<div class="kcol">
-          <div class="kcol-head">${stageChip(s)}<span class="count">${cards.length}</span>
-            <span class="right xs muted num">${fmtMoney(cards.reduce((a, c) => a + (c.value || 0), 0))}</span></div>
-          ${cards.map((d) => `<div class="kcard" data-act="open-deal" data-id="${esc(d.id)}">
-            <div class="t">${esc(d.title)}</div>
-            <div class="m"><span class="score-pill ${d.score >= 75 ? 'a' : ''}" style="width:22px;height:22px;font-size:10px">${esc(d.score || '—')}</span>
-              ${esc(d.contact_name || '')}</div>
-            <div class="v num">${fmtMoney(d.value)} <span class="xs muted" style="font-weight:500">· ${esc(d.probability)}%</span></div>
-            <div class="row" style="margin-top:8px">
-              <select class="input" style="padding:4px 6px;font-size:11px" data-act="move-deal" data-id="${esc(d.id)}">
-                ${p.stages.map((s2) => `<option value="${s2}" ${s2 === s ? 'selected' : ''}>${esc(STAGE_LABEL[s2])}</option>`).join('')}
-              </select>
+        return `<section class="kcol" data-stage="${esc(s)}" aria-label="${esc(STAGE_LABEL[s] || s)}: ${cards.length} deals">
+          <div class="kcol-head"><span class="kcol-name">${esc(STAGE_LABEL[s] || s)}</span><span class="count">${cards.length}</span>
+            <span class="right muted num">${fmtMoney(cards.reduce((a, c) => a + (c.value || 0), 0))}</span></div>
+          ${cards.map((d) => `<article class="kcard" draggable="true" data-act="open-deal" data-id="${esc(d.id)}" data-stage="${esc(s)}">
+            <div class="kcard-top">
+              <button type="button" class="kcard-title" data-act="open-deal" data-id="${esc(d.id)}">${esc(d.title)}</button>
+              ${Number(d.score) >= 75 ? '<span class="chip green xs">Hot</span>' : ''}
             </div>
-          </div>`).join('') || '<div class="xs muted" style="padding:8px">Nothing here yet.</div>'}
-        </div>`;
+            <div class="m">${[d.contact_name && !String(d.title || '').includes(d.contact_name) ? esc(d.contact_name) : '', d.score ? `score ${esc(d.score)}` : ''].filter(Boolean).join(' · ')}</div>
+            <div class="v num">${fmtMoney(d.value)} <span class="muted">· ${esc(d.probability)}% likely</span></div>
+            <label class="sr-only" for="mv-${esc(d.id)}">Move ${esc(d.title)} to another step</label>
+            <select class="input kmove" id="mv-${esc(d.id)}" data-act="move-deal" data-id="${esc(d.id)}">
+              ${p.stages.map((s2) => `<option value="${s2}" ${s2 === s ? 'selected' : ''}>${esc(STAGE_LABEL[s2] || s2)}</option>`).join('')}
+            </select>
+          </article>`).join('') || '<div class="kcol-empty">No deals here.</div>'}
+        </section>`;
       }).join('')}
     </div>`,
   };
 };
+
+/* Moving a deal: drag a card to another column, or pick a step in its menu.
+   The server decides (stage gates, permissions). Nothing moves on screen until
+   it agrees; if it refuses, the board is redrawn from the server's answer. */
+async function moveDeal(id, to, from) {
+  if (!id || !to || to === from) return;
+  const card = document.querySelector(`.kcard[data-id="${CSS.escape(id)}"]`);
+  if (card) card.classList.add('moving');
+  try {
+    await api('/api/v1/deals/' + encodeURIComponent(id), { method: 'PATCH', body: { stage: to } });
+    toast(`Moved to ${STAGE_LABEL[to] || to}`, 'ok');
+  } catch (_) {
+    /* api() already showed the server's reason */
+  }
+  RE.state.pipeline = null;
+  await refreshView();
+}
+
+let dragDeal = null;
+document.addEventListener('dragstart', (e) => {
+  const card = e.target.closest && e.target.closest('.kcard[draggable="true"]');
+  if (!card) return;
+  dragDeal = { id: card.dataset.id, from: card.dataset.stage };
+  card.classList.add('dragging');
+  try {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', card.dataset.id);
+  } catch (_) {}
+});
+document.addEventListener('dragover', (e) => {
+  const col = dragDeal && e.target.closest && e.target.closest('.kcol[data-stage]');
+  if (!col) return;
+  e.preventDefault();
+  document.querySelectorAll('.kcol.drop-ok').forEach((c) => { if (c !== col) c.classList.remove('drop-ok'); });
+  col.classList.toggle('drop-ok', col.dataset.stage !== dragDeal.from);
+});
+document.addEventListener('drop', (e) => {
+  const col = dragDeal && e.target.closest && e.target.closest('.kcol[data-stage]');
+  if (!col) return;
+  e.preventDefault();
+  const { id, from } = dragDeal;
+  dragDeal = null;
+  moveDeal(id, col.dataset.stage, from);
+});
+document.addEventListener('dragend', () => {
+  dragDeal = null;
+  document.querySelectorAll('.kcard.dragging').forEach((c) => c.classList.remove('dragging'));
+  document.querySelectorAll('.kcol.drop-ok').forEach((c) => c.classList.remove('drop-ok'));
+});
 
 document.addEventListener('change', (e) => {
   const sel = e.target.closest('[data-act="move-deal"]');
@@ -293,7 +362,7 @@ document.addEventListener('change', (e) => {
 
 /* deal detail — the pipeline card is the entry point */
 RE.actions['open-deal'] = async (el, e) => {
-  if (e && e.target.closest('select,option')) return; // let the stage select do its own job
+  if (e && e.target.closest('select,option,label')) return; // the step menu does its own job
   const id = el && el.dataset ? el.dataset.id : '';
   let p = RE.state.pipeline;
   if (!p) { p = await api('/api/v1/pipeline'); RE.state.pipeline = p; }
@@ -306,26 +375,26 @@ RE.actions['open-deal'] = async (el, e) => {
     body: `${renderSequenceStepper(d.stage, d.id)}
       <div class="grid g-2">
         <div class="card card-pad">
-          <div class="label">Stage</div><div style="margin:6px 0 12px">${stageChip(d.stage)}</div>
-          <div class="label">Value</div><div class="num" style="font-size:22px;font-weight:700">${fmtMoney(d.value, false)}</div>
-          <div class="xs muted" style="margin-top:4px">Weighted ${fmtMoney(weighted)} at ${esc(d.probability)}%</div>
+          <div class="label">Step</div><div style="margin:6px 0 12px">${stageChip(d.stage)}</div>
+          <div class="label">Price</div><div class="num" style="font-size:22px;font-weight:700">${fmtMoney(d.value, false)}</div>
+          <div class="muted" style="margin-top:4px">${esc(d.probability)}% likely to close</div>
         </div>
         <div class="card card-pad">
-          <div class="label">Contact</div><div style="font-weight:600;margin:6px 0 10px">${esc(d.contact_name || '—')}</div>
-          <div class="label">Lead score</div><div style="margin:6px 0 12px"><span class="score-pill ${d.score >= 75 ? 'a' : ''}">${esc(d.score || '—')}</span></div>
-          <div class="label">Expected close</div><div>${fmtDate(d.expected_close)}</div>
+          <div class="label">Buyer</div><div style="font-weight:600;margin:6px 0 10px">${esc(d.contact_name || '—')}</div>
+          <div class="label">Score</div><div style="margin:6px 0 12px"><span class="score-pill ${d.score >= 75 ? 'a' : ''}">${esc(d.score || '—')}</span></div>
+          <div class="label">Expected to close</div><div>${fmtDate(d.expected_close)}</div>
         </div>
       </div>
       <div id="deal-portal-box" style="margin-top:10px"></div>
       <div class="row wrap" style="margin-top:10px;gap:6px">
-        <button class="btn sm" data-act="govt-cost-sheet-modal" data-value="${esc(d.value || 4500000)}">Govt. Cost Sheet</button>
-        <button class="btn sm" data-act="deal-govt-desk" data-id="${esc(d.id)}" data-value="${esc(d.value || 4500000)}">e-Reg / Index-II / Loan / E-Ferfar Desk</button>
+        <button class="btn sm" data-act="govt-cost-sheet-modal" data-value="${esc(d.value || 4500000)}">${icon('receipt')}Cost sheet</button>
+        <button class="btn sm" data-act="deal-govt-desk" data-id="${esc(d.id)}" data-value="${esc(d.value || 4500000)}">${icon('fileCheck')}Registration and loan</button>
+        ${d.contact_id ? `<button class="btn sm" data-act="open-lead" data-id="${esc(d.contact_id)}">${icon('user')}Open buyer</button>` : ''}
       </div>
-      <p class="muted xs" style="margin-top:12px">Every stage move writes an activity, an audit entry and a <code>deal.stage_changed</code> event. Probability is recomputed server-side — the client cannot set it.</p>`,
+      <p class="muted" style="margin-top:12px">Tap a step above to move this deal. The app checks each move before saving it.</p>`,
     foot: `<button class="btn" data-act="close-drawer">Close</button>
-           <button class="btn" data-act="revoke-buyer-portal" data-id="${esc(d.id)}">Revoke Portal</button>
-           <button class="btn" data-act="deal-buyer-portal" data-id="${esc(d.id)}">Mint Buyer / NRI Portal</button>
-           <button class="btn primary" data-act="goto" data-route="pipeline">Back to pipeline</button>`,
+           <button class="btn" data-act="revoke-buyer-portal" data-id="${esc(d.id)}">Stop buyer page</button>
+           <button class="btn primary" data-act="deal-buyer-portal" data-id="${esc(d.id)}">Share buyer page</button>`,
   });
 };
 
@@ -336,7 +405,7 @@ RE.actions['govt-revenue-vault-modal'] = async () => {
   modal({
     title: 'Land & Revenue Vault (7/12, 8A, NA, Boja & Bank APF)',
     wide: true,
-    body: `<p class="small muted">Track Maharashtra revenue extracts (<code>7/12 Satbara</code> 30-day freshness, <code>8A</code>, Property Card, Collector NA Order, Mojni, 30-yr Title Search, Class-II permission, active Boja) and approved Bank APF codes.</p>
+    body: `<p class="small muted">Keep each plot’s land papers in one place: 7/12, 8A, property card, NA order and more.</p>${moreInfo(`Track Maharashtra revenue extracts (<code>7/12 Satbara</code> 30-day freshness, <code>8A</code>, Property Card, Collector NA Order, Mojni, 30-yr Title Search, Class-II permission, active Boja) and approved Bank APF codes.`)}
       <form data-form="govt-revenue-vault" class="grid g-2" style="margin-top:10px">
         <div class="field"><label>Property</label><select class="input" name="property_id">
           ${props.map((p) => `<option value="${esc(p.id)}">${esc(p.title)} (${esc(p.city || 'Nanded')})</option>`).join('')}
@@ -404,7 +473,7 @@ RE.actions['govt-cost-sheet-modal'] = async (el) => {
   modal({
     title: 'Maharashtra Statutory Buyer Cost-Sheet Generator',
     wide: true,
-    body: `<p class="small muted">Computes Ready Reckoner (ASR) floor, Maharashtra Stamp Duty zone, 1% Women Homebuyer Concession, ₹30,000-capped Registration Fee, GST, and Section 194-IA 1% TDS (≥ ₹50L).</p>
+    body: `<p class="small muted">Works out the full price: stamp duty, registration fee, GST and TDS.</p>${moreInfo(`Computes Ready Reckoner (ASR) floor, Maharashtra Stamp Duty zone, 1% Women Homebuyer Concession, ₹30,000-capped Registration Fee, GST, and Section 194-IA 1% TDS (≥ ₹50L).`)}
       <form data-form="govt-cost-sheet" class="grid g-2" style="margin-top:10px">
         <div class="field"><label>Agreement Value (₹)</label><input class="input" name="agreement_value_inr" type="number" value="${esc(defVal)}"></div>
         <div class="field"><label>Ready Reckoner / ASR Value (₹)</label><input class="input" name="asr_ready_reckoner_inr" type="number" value="${esc(defVal)}"></div>
@@ -598,28 +667,27 @@ RE.views.inbox = async () => {
   RE.state.activeThread = first;
 
   return {
-    title: 'Unified inbox',
-    crumb: 'WhatsApp · SMS · voice · web chat — one thread per buyer',
+    title: 'Messages',
+    crumb: '',
     html: `
     <div class="page-head">
-      <div><h1>Unified inbox</h1><div class="sub">Code-mixed conversations (mr/hi/en). AI drafts are guardrail-checked; sending requires consent and respects quiet hours.</div></div>
-      <div class="actions"><button class="btn" data-act="voice-test-quick">${icon('phone')}Simulate call</button>
-        <button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
+      <div><h1>Messages</h1></div>
+      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
     </div>
     <div class="card" style="overflow:hidden">
       <div class="inbox">
         <div class="threads">${res.threads.map((t) => `<div class="thread ${t.contact_id === first ? 'active' : ''}" data-act="open-thread" data-id="${esc(t.contact_id)}">
           <div class="top"><span class="name">${esc(t.contact_name)}</span>
-            ${t.unread ? '<span class="chip brand xs">new</span>' : ''}
+            ${t.unread ? '<span class="chip brand xs">New</span>' : ''}
             <span class="when">${timeAgo(t.last_at)}</span></div>
           <div class="prev">${esc(t.last_text)}</div>
           <div class="row" style="margin-top:6px">${stageChip(t.stage || 'new')}
             ${t.ai_handled ? '<span class="chip violet xs">AI</span>' : ''}
-            <span class="xs muted right">${esc(t.channel)}</span></div>
+            <span class="xs muted right">${esc(channelName(t.channel))}</span></div>
         </div>`).join('')}</div>
         <div class="chat">${renderChat(detail)}</div>
         <aside class="inbox-context" aria-label="Buyer context">
-          ${detail?.contact ? `<h2>Buyer context</h2><dl class="kv" style="margin-top:16px"><dt>Buyer</dt><dd>${esc(detail.contact.name)}</dd><dt>Stage</dt><dd>${stageChip(detail.contact.stage)}</dd><dt>Budget</dt><dd>${fmtMoney(detail.contact.budget_max, false)}</dd><dt>City</dt><dd>${esc(detail.contact.city || '—')}</dd><dt>Consent</dt><dd>${esc(detail.contact.consent?.status || 'pending')}</dd></dl><p class="muted small" style="margin:16px 0">Contact details stay masked according to your role. Consent and quiet-hour checks are enforced before sending.</p><button class="btn" data-act="open-lead" data-id="${esc(detail.contact.id)}">Open buyer profile</button>` : '<div class="empty">Select a buyer to see context.</div>'}
+          ${detail?.contact ? `<h2>About this buyer</h2><dl class="kv" style="margin-top:16px"><dt>Buyer</dt><dd>${esc(detail.contact.name)}</dd><dt>Stage</dt><dd>${stageChip(detail.contact.stage)}</dd><dt>Budget</dt><dd>${fmtMoney(detail.contact.budget_max, false)}</dd><dt>City</dt><dd>${esc(detail.contact.city || '—')}</dd><dt>OK to contact</dt><dd>${esc(({ granted: 'Yes', withdrawn: 'No — they said stop', denied: 'No' })[detail.contact.consent?.status] || 'Not yet')}</dd></dl><p class="muted small" style="margin:16px 0">Numbers stay hidden. A message is sent only if the buyer said yes and it is not quiet hours.</p>` : '<div class="empty">Pick a chat to see the buyer here.</div>'}
         </aside>
       </div>
     </div>`,
@@ -627,7 +695,7 @@ RE.views.inbox = async () => {
 };
 
 function renderChat(detail) {
-  if (!detail) return '<div class="empty">Select a conversation.</div>';
+  if (!detail) return '<div class="empty">Pick a chat on the left.</div>';
   const c = detail.contact;
   const msgs = (detail.conversation && detail.conversation.messages) || [];
   const consentOk = c.consent && c.consent.status === 'granted';
@@ -636,23 +704,23 @@ function renderChat(detail) {
     <span class="agent-avatar" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</span>
     <div><div class="b">${esc(c.name)}</div><div class="xs muted">${esc(c.phone)} · ${esc(c.city || '')} · ${esc(c.requirement || '')}</div></div>
     <div class="right row">
-      <span class="chip ${consentOk ? 'green' : 'amber'}">${consentOk ? 'consent granted' : 'consent pending'}</span>
+      <span class="chip ${consentOk ? 'green' : 'amber'}">${consentOk ? 'OK to contact' : 'Not OK to contact yet'}</span>
       <span class="score-pill ${c.score >= 75 ? 'a' : ''}">${esc(c.score)}</span>
-      <button class="btn sm" data-act="open-lead" data-id="${esc(c.id)}">${icon('eye')}Profile</button>
+      <button class="btn sm" data-act="open-lead" data-id="${esc(c.id)}">${icon('user')}Open contact</button>
     </div>
   </div>
   <div class="chat-body" id="chat-body">
     ${msgs.map((m) => `<div class="msg ${m.dir === 'out' ? 'out' : 'in'}">
       <div class="bub">${esc(m.text)}</div>
-      <div class="meta">${m.ai ? '<span class="chip violet xs">AI</span>' : ''}${esc(m.channel)} · ${timeAgo(m.at)} · ${esc(m.status)}</div>
-    </div>`).join('') || '<div class="empty">No messages yet.</div>'}
+      <div class="meta">${m.ai ? '<span class="chip violet xs">AI</span>' : ''}${esc(channelName(m.channel))} · ${timeAgo(m.at)} · ${esc(m.status)}</div>
+    </div>`).join('') || '<div class="empty">No messages yet. Say hello.</div>'}
   </div>
   <form class="composer" data-form="send-msg" data-contact="${esc(c.id)}">
-    <textarea name="text" aria-label="Message reply" placeholder="${consentOk ? 'Reply in mr / hi / en…' : 'Consent required before messaging'}" ${consentOk ? '' : 'disabled'} required maxlength="2000"></textarea>
+    <textarea name="text" aria-label="Message reply" placeholder="${consentOk ? 'Type your reply…' : 'You can message once they say yes to contact'}" ${consentOk ? '' : 'disabled'} required maxlength="2000"></textarea>
     <select class="input" name="channel" aria-label="Reply channel" style="width:120px">
       <option value="whatsapp">WhatsApp</option><option value="sms">SMS</option><option value="voice">Voice note</option><option value="email">Email</option>
     </select>
-    <button class="btn" type="button" data-act="ai-draft" data-id="${esc(c.id)}">${icon('sparkles')}AI draft</button>
+    <button class="btn" type="button" data-act="ai-draft" data-id="${esc(c.id)}" ${consentOk ? '' : 'disabled'}>${icon('sparkles')}Write with AI</button>
     <button class="btn primary" type="submit" ${consentOk ? '' : 'disabled'}>${icon('arrowRight')}Send</button>
   </form>`;
 }
@@ -662,28 +730,34 @@ Object.assign(RE.actions, {
   async 'new-lead'() {
     modal({
       title: 'New lead',
-      body: `<form data-form="create-lead" id="create-lead">
+      body: `<form data-form="create-lead" id="create-lead" class="nl-form">
         <div class="grid g-2">
-          <div class="field"><label>Name</label><input class="input" name="name" required maxlength="80"></div>
-          <div class="field"><label>Phone (WhatsApp)</label><input class="input" name="phone" required placeholder="+919812345678" maxlength="20"></div>
-          <div class="field"><label>Email</label><input class="input" name="email" type="email" maxlength="254"></div>
-          <div class="field"><label>City</label><input class="input" name="city" maxlength="60"></div>
-          <div class="field"><label>Requirement</label><input class="input" name="requirement" maxlength="200" placeholder="2400 sqft east-facing plot"></div>
-          <div class="field"><label>Budget max (₹)</label><input class="input" name="budget_max" type="number" min="0" step="100000" value="3000000"></div>
+          <div class="field"><label for="nl-name">Name</label><input class="input" id="nl-name" name="name" required maxlength="80" autocomplete="off"></div>
+          <div class="field"><label for="nl-phone">Phone (WhatsApp)</label><input class="input" id="nl-phone" name="phone" type="tel" required placeholder="+91 98123 45678" maxlength="20"></div>
+          <div class="field"><label for="nl-email">Email (optional)</label><input class="input" id="nl-email" name="email" type="email" maxlength="254"></div>
+          <div class="field"><label for="nl-city">City</label><input class="input" id="nl-city" name="city" maxlength="60"></div>
+          <div class="field"><label for="nl-need">Looking for</label><input class="input" id="nl-need" name="requirement" maxlength="200" placeholder="2 BHK flat, east facing"></div>
+          <div class="field"><label for="nl-budget">Budget up to (₹)</label><input class="input" id="nl-budget" name="budget_max" type="number" min="0" step="100000" value="3000000"></div>
         </div>
-        <div class="field"><label>Source</label>
-          <select class="input" name="source">
+        <div class="field"><label for="nl-source">Came from</label>
+          <select class="input" id="nl-source" name="source">
             <option>Website</option><option>99acres</option><option>MagicBricks</option><option>Meta Lead Ads</option>
             <option>Google Ads</option><option>WhatsApp CTWA</option><option>Referral</option><option>Walk-in</option><option>Manual</option>
           </select></div>
-        <div class="check"><input type="checkbox" name="consent_granted" id="cg"><label for="cg" style="font-weight:400">Consent captured (purpose-bound, notice v3.1). Without this the lead is created but cannot be contacted.</label></div>
+        <div class="check"><input type="checkbox" name="consent_granted" id="cg"><label for="cg">They said yes to being contacted. Without this, you can save the lead but not message or call from the app.</label></div>
       </form>`,
-      foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-lead">Create lead</button>`,
+      foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-lead">Save lead</button>`,
     });
   },
 
+  /* Footer "Save" buttons sit outside their form. Find the form by id, or by
+     its data-form name inside the open pop-up (most forms have no id). */
   async 'submit-form'(el) {
-    const form = document.getElementById(el.dataset.form);
+    const name = el.dataset.form || '';
+    if (!name) return;
+    const scope = el.closest('.modal, .sheet') || document;
+    const sel = `form[data-form="${CSS.escape(name)}"]`;
+    const form = document.getElementById(name) || scope.querySelector(sel) || document.querySelector(sel);
     if (form) form.requestSubmit();
   },
 
@@ -701,15 +775,15 @@ Object.assign(RE.actions, {
       };
       const res = await api('/api/v1/contacts', { method: 'POST', body });
       closeModal();
-      toast(`Lead created · score ${res.scoring.score} (${res.scoring.band})`, 'ok');
-      route();
+      toast(`Lead saved · score ${res.scoring.score}`, 'ok');
+      refreshView();
     } catch (_) {}
   },
 
   async 'import-csv'() {
     modal({
       title: 'Import leads (CSV)',
-      body: `<p class="small muted">Paste CSV rows as <code>name,phone,email,city,requirement</code>. Duplicates are skipped using the encrypted blind index. Imported leads start as <b>consent pending</b> — they are not contactable until consent is recorded (DPDP §6).</p>
+      body: `<p class="small muted">Paste one lead per line: name, phone, email, city, what they want. Repeats are skipped. New leads can’t be contacted until they say yes.</p>${moreInfo(`Paste CSV rows as <code>name,phone,email,city,requirement</code>. Duplicates are skipped using the encrypted blind index. Imported leads start as <b>consent pending</b> — they are not contactable until consent is recorded (DPDP §6).`)}
         <div class="field"><label>CSV</label><textarea class="input" id="csv" placeholder="Aarav Patil,+919812345678,aarav@example.com,Nanded,2400 sqft plot" style="min-height:140px"></textarea></div>`,
       foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="do-import">Import</button>`,
     });
@@ -738,7 +812,7 @@ Object.assign(RE.actions, {
     modal({
       title: 'Lead extraction — compliance-gated',
       wide: true,
-      body: `<p class="small muted">Extraction only runs through lawful channels: partner APIs (99acres, MagicBricks), Meta/Google lead webhooks, and a robots-respecting crawler of <i>public business listings</i>. LinkedIn and direct portal scraping are hard-blocked and every attempt is written to the audit log.</p>
+      body: `<p class="small muted">Only lawful sources: property portals, ad forms and public business lists.</p>${moreInfo(`Extraction only runs through lawful channels: partner APIs (99acres, MagicBricks), Meta/Google lead webhooks, and a robots-respecting crawler of <i>public business listings</i>. LinkedIn and direct portal scraping are hard-blocked and every attempt is written to the audit log.`)}
         <form data-form="scrape" class="grid g-2" style="margin-top:10px">
           <div class="field"><label>Source</label><select class="input" name="source">
             <option value="99acres">99acres — partner API</option>
@@ -780,98 +854,114 @@ Object.assign(RE.actions, {
 
   async 'open-lead'(el) {
     const id = el.dataset.id;
+    if (!id) return;
     try {
-      const d = await api('/api/v1/contacts/' + id);
+      const d = await api('/api/v1/contacts/' + encodeURIComponent(id));
       const c = d.contact;
       RE.state.currentLead = c;
-      modal({
+      const band = leadBand(c.score);
+      const consentOk = Boolean(c.consent && c.consent.status === 'granted');
+      const budget = c.budget_max ? `${c.budget_min ? fmtMoney(c.budget_min) + ' – ' : 'Up to '}${fmtMoney(c.budget_max)}` : '—';
+      openDrawer({
         title: c.name,
-        wide: true,
-        body: `<div class="grid g-1-2">
-          <div>
-            <dl class="kv">
-              <dt>Phone</dt><dd class="mono">${esc(c.phone)}</dd>
-              <dt>Email</dt><dd class="mono">${esc(c.email)}</dd>
-              <dt>City</dt><dd>${esc(c.city || '—')}</dd>
-              <dt>Source</dt><dd>${esc(c.source)}</dd>
-              <dt>Stage</dt><dd>${stageChip(c.stage)}</dd>
-              <dt>Budget</dt><dd>${fmtMoney(c.budget_min)} – ${fmtMoney(c.budget_max)}</dd>
-              <dt>Requirement</dt><dd>${esc(c.requirement || '—')}</dd>
-              <dt>Consent</dt><dd>${stageChip((c.consent || {}).status || 'pending')} <span class="xs muted">${esc((c.consent || {}).notice_version || '')}</span></dd>
-              <dt>Tags</dt><dd>${(c.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</dd>
-            </dl>
-            <div class="divider"></div>
-            <h3>Explainable score · ${esc(d.scoring.score)} (${esc(d.scoring.band)})</h3>
-            <div class="small muted" style="margin:6px 0">${esc(d.scoring.next_best_action)}</div>
-            ${d.scoring.drivers.map((x) => `<div class="row xs" style="padding:2px 0"><span class="muted">${esc(x.factor)}</span><span class="spacer"></span>
-              <span class="b ${x.impact >= 0 ? 'delta-up' : 'delta-down'}">${x.impact > 0 ? '+' : ''}${esc(x.impact)}</span></div>`).join('')}
+        sub: `<span class="band"><span class="tdot ${band.tone}" aria-hidden="true"></span>${band.label} · score ${esc(c.score)}</span> · ${esc(STAGE_LABEL[c.stage] || c.stage || '')}${c.city ? ' · ' + esc(c.city) : ''}`,
+        body: `
+          <div class="qa-grid">
+            <button type="button" class="qa" data-act="log-call" data-id="${esc(c.id)}">${icon('phone')}<span>I called</span></button>
+            <button type="button" class="qa" data-act="open-thread" data-id="${esc(c.id)}">${icon('chat')}<span>Message</span></button>
+            <button type="button" class="qa" data-act="schedule-visit" data-contact="${esc(c.id)}">${icon('calendar')}<span>Book visit</span></button>
+            <button type="button" class="qa" data-act="stage-select" data-kind="contact" data-id="${esc(c.id)}">${icon('layers')}<span>Move step</span></button>
           </div>
-          <div>
-            <div class="row wrap" style="margin-bottom:10px">
-              <button class="btn sm" data-act="capture-consent" data-id="${esc(c.id)}" data-status="granted">${icon('check')}Capture consent</button>
-              <button class="btn sm ghost" data-act="capture-consent" data-id="${esc(c.id)}" data-status="withdrawn">Withdraw</button>
-              <button class="btn sm" data-act="open-thread" data-id="${esc(c.id)}">${icon('chat')}Open thread</button>
-              <button class="btn sm" data-act="quick-call" data-id="${esc(c.id)}">${icon('phone')}AI call test</button>
-            </div>
-            <form data-form="add-note" data-contact="${esc(c.id)}" class="row" style="gap:6px">
-              <input class="input" name="text" placeholder="Log a note…" maxlength="1000" required>
-              <button class="btn sm" type="submit">Add</button>
-            </form>
-            <div class="divider"></div>
-            <h3>Timeline</h3>
-            <ul class="timeline" style="margin-top:10px">
-              ${(d.timeline || []).slice(0, 8).map((t) => `<li><div class="when">${timeAgo(t.at)} · ${esc(t.actor || '')}</div>
-                <div class="what">${esc(t.text)}</div></li>`).join('') || '<li><div class="what muted">No activity yet.</div></li>'}
-            </ul>
-          </div></div>`,
-        foot: `<button class="btn" data-act="close-modal">Close</button>
-          <button class="btn primary" data-act="stage-select" data-id="${esc(c.id)}">${icon('layers')}Move stage</button>`,
+          ${d.scoring && d.scoring.next_best_action ? `<div class="next-step"><b>Next step:</b> ${esc(d.scoring.next_best_action)}</div>` : ''}
+          <div class="consent-strip ${consentOk ? 'ok' : 'warn'}">
+            <span>${consentOk ? 'Said yes to being contacted.' : 'Has not said yes to being contacted yet.'}</span>
+            ${consentOk
+              ? `<button type="button" class="btn sm ghost" data-act="capture-consent" data-id="${esc(c.id)}" data-status="withdrawn">They said stop</button>`
+              : `<button type="button" class="btn sm" data-act="capture-consent" data-id="${esc(c.id)}" data-status="granted">${icon('check')}They said yes</button>`}
+          </div>
+          <dl class="kv">
+            <dt>Phone</dt><dd class="mono">${esc(c.phone || '—')}</dd>
+            <dt>Email</dt><dd class="mono">${esc(c.email || '—')}</dd>
+            <dt>City</dt><dd>${esc(c.city || '—')}</dd>
+            <dt>Looking for</dt><dd>${esc(c.requirement || '—')}</dd>
+            <dt>Budget</dt><dd>${budget}</dd>
+            <dt>Came from</dt><dd>${esc(c.source || '—')}</dd>
+            ${(c.tags || []).length ? `<dt>Tags</dt><dd>${(c.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</dd>` : ''}
+          </dl>
+          <form data-form="add-note" data-contact="${esc(c.id)}" class="note-form">
+            <label class="sr-only" for="note-${esc(c.id)}">Add a note</label>
+            <input class="input" id="note-${esc(c.id)}" name="text" placeholder="Add a note…" maxlength="1000" required>
+            <button class="btn" type="submit">Save</button>
+          </form>
+          <h3 class="panel-h">History</h3>
+          <ul class="timeline">
+            ${(d.timeline || []).slice(0, 10).map((t) => `<li><div class="when">${timeAgo(t.at)}${t.actor ? ' · ' + esc(t.actor) : ''}</div>
+              <div class="what">${esc(plainHistory(t.text))}</div></li>`).join('') || '<li><div class="what muted">Nothing yet.</div></li>'}
+          </ul>
+          ${d.scoring && (d.scoring.drivers || []).length ? `<details class="more-info"><summary>Why this score?</summary><div class="more-body">
+            ${d.scoring.drivers.map((x) => `<div class="row" style="padding:3px 0"><span class="muted">${esc(x.factor)}</span><span class="spacer"></span>
+              <span class="b ${x.impact >= 0 ? 'delta-up' : 'delta-down'}">${x.impact > 0 ? '+' : ''}${esc(x.impact)}</span></div>`).join('')}
+          </div></details>` : ''}
+          <details class="more-info"><summary>Practice tools</summary><div class="more-body">
+            <p class="muted">A pretend AI call to hear how it would sound. No real call is made.</p>
+            <button type="button" class="btn sm" data-act="quick-call" data-id="${esc(c.id)}">${icon('phone')}Try a practice AI call</button>
+          </div></details>`,
+        foot: `<button type="button" class="btn" data-act="close-drawer">Close</button>`,
       });
     } catch (_) {}
   },
 
   async 'capture-consent'(el) {
+    const id = el.dataset.id;
+    if (el.dataset.status === 'withdrawn' && !confirm('Mark that this buyer asked you to stop contacting them?')) return;
     try {
-      await api(`/api/v1/contacts/${el.dataset.id}/consent`, { method: 'POST', body: { status: el.dataset.status, purpose: 'site visit follow-up', channel: 'manual' } });
-      toast('Consent ledger updated — audit entry written', 'ok');
+      await api(`/api/v1/contacts/${encodeURIComponent(id)}/consent`, { method: 'POST', body: { status: el.dataset.status, purpose: 'site visit follow-up', channel: 'manual' } });
+      toast(el.dataset.status === 'granted' ? 'Saved: they said yes' : 'Saved: they said stop', 'ok');
+      await RE.actions['open-lead']({ dataset: { id } });
+      refreshView();
+    } catch (_) {}
+  },
+
+  /* Staff call from their own phone; the app keeps the record. It never dials
+     and never shows the full number (numbers stay masked for every role). */
+  'log-call'(el) {
+    const id = el.dataset.id;
+    modal({
+      title: 'How did the call go?',
+      body: `<div class="step-pick">
+        <button type="button" class="btn" data-act="save-call" data-id="${esc(id)}" data-outcome="answered">${icon('check')}We talked</button>
+        <button type="button" class="btn" data-act="save-call" data-id="${esc(id)}" data-outcome="no_answer">No answer</button>
+        <button type="button" class="btn" data-act="save-call" data-id="${esc(id)}" data-outcome="busy">Line busy</button>
+        <button type="button" class="btn" data-act="save-call" data-id="${esc(id)}" data-outcome="voicemail">Left a voicemail</button>
+      </div>
+      <p class="muted" style="margin-top:12px">This saves the call in their history. The app does not dial for you.</p>`,
+    });
+  },
+
+  async 'save-call'(el) {
+    const id = el.dataset.id;
+    try {
+      await api(`/api/v1/contacts/${encodeURIComponent(id)}/calls`, { method: 'POST', body: { direction: 'out', outcome: el.dataset.outcome } });
       closeModal();
-      route();
+      toast('Call saved', 'ok');
+      await RE.actions['open-lead']({ dataset: { id } });
+      refreshView();
     } catch (_) {}
   },
 
   async 'stage-select'(el) {
     const id = el.dataset.id;
+    const kind = el.dataset.kind === 'contact' ? 'contact' : 'deal';
     const stages = ['new', 'contacted', 'qualified', 'site_visit', 'negotiation', 'won', 'lost'];
     modal({
-      title: 'Move stage',
-      body: `<div class="row wrap">${stages.map((s) => `<button class="btn" data-act="set-stage" data-id="${esc(id)}" data-stage="${s}">${esc(STAGE_LABEL[s] || s)}</button>`).join('')}</div>`,
+      title: 'Move to which step?',
+      body: `<div class="step-pick">${stages.map((s) => `<button type="button" class="btn" data-act="set-stage" data-kind="${kind}" data-id="${esc(id)}" data-stage="${s}">${esc(STAGE_LABEL[s] || s)}</button>`).join('')}</div>`,
     });
   },
 
-  async 'set-stage'(el) {
-    try {
-      await api('/api/v1/deals/' + el.dataset.id, { method: 'PATCH', body: { stage: el.dataset.stage } }).catch(async () => {
-        await api('/api/v1/contacts/' + el.dataset.id, { method: 'PATCH', body: { stage: el.dataset.stage } });
-      });
-      closeModal();
-      toast('Stage updated', 'ok');
-      route();
-    } catch (_) {
-      try {
-        await api('/api/v1/contacts/' + el.dataset.id, { method: 'PATCH', body: { stage: el.dataset.stage } });
-        closeModal();
-        toast('Stage updated', 'ok');
-        route();
-      } catch (_) {}
-    }
-  },
-
   'move-deal': async (el) => {
-    try {
-      await api('/api/v1/deals/' + el.dataset.id, { method: 'PATCH', body: { stage: el.value } });
-      toast('Deal moved · probability recalculated', 'ok');
-      route();
-    } catch (_) {}
+    const card = el.closest('.kcard');
+    await moveDeal(el.dataset.id, el.value, card ? card.dataset.stage : '');
   },
 
   async 'open-thread'(el) {
@@ -906,18 +996,18 @@ Object.assign(RE.actions, {
 
   async 'complete-task'(el) {
     try {
-      await api('/api/v1/tasks/' + el.dataset.id, { method: 'PATCH', body: { done: true } });
-      toast('Task completed');
-      route();
+      await api('/api/v1/tasks/' + encodeURIComponent(el.dataset.id), { method: 'PATCH', body: { done: true } });
+      toast('Done', 'ok');
+      refreshView();
     } catch (_) {}
   },
 
   async 'new-task'() {
     modal({
-      title: 'New task',
-      body: `<form data-form="create-task"><div class="field"><label>Task</label><input class="input" name="title" required maxlength="140"></div>
-        <div class="field"><label>Priority</label><select class="input" name="priority"><option>high</option><option selected>medium</option><option>low</option></select></div></form>`,
-      foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-task">Create</button>`,
+      title: 'New to-do',
+      body: `<form data-form="create-task" id="create-task"><div class="field"><label for="task-title">What needs doing?</label><input class="input" id="task-title" name="title" required maxlength="140" placeholder="Call back Aarav about Plot 14"></div>
+        <div class="field"><label for="task-priority">How important?</label><select class="input" id="task-priority" name="priority"><option value="high">High</option><option value="medium" selected>Normal</option><option value="low">Low</option></select></div></form>`,
+      foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-task">Save to-do</button>`,
     });
   },
 
@@ -925,23 +1015,22 @@ Object.assign(RE.actions, {
     try {
       await api('/api/v1/tasks', { method: 'POST', body: { title: payload.title, priority: payload.priority } });
       closeModal();
-      toast('Task created', 'ok');
-      route();
+      toast('To-do saved', 'ok');
+      refreshView();
     } catch (_) {}
   },
 
   'form:add-note': async (payload, form) => {
     try {
-      await api(`/api/v1/contacts/${form.dataset.contact}/note`, { method: 'POST', body: { text: payload.text } });
-      closeModal();
-      toast('Note logged', 'ok');
-      route();
+      await api(`/api/v1/contacts/${encodeURIComponent(form.dataset.contact)}/note`, { method: 'POST', body: { text: payload.text } });
+      toast('Note saved', 'ok');
+      await RE.actions['open-lead']({ dataset: { id: form.dataset.contact } });
     } catch (_) {}
   },
 
   'filter-stage'(el) {
     RE.state.leadStage = el.dataset.stage || '';
-    route();
+    refreshView();
   },
 
   async 'show-scoring'() {
@@ -949,7 +1038,7 @@ Object.assign(RE.actions, {
     modal({
       title: 'Lead scoring — explainable',
       wide: true,
-      body: `<p class="small muted">Model <b>${esc(res.model)}</b>. Every score decomposes into weighted drivers so a sales head can argue with it.</p>
+      body: `<p class="small muted">Each score shows what raised or lowered it.</p>${moreInfo(`Model <b>${esc(res.model)}</b>. Every score decomposes into weighted drivers so a sales head can argue with it.`)}
         <table class="data resp-cards"><thead><tr><th>Lead</th><th>Score</th><th>Band</th><th>Next best action</th><th>Top drivers</th></tr></thead>
         <tbody>${res.scored.slice(0, 12).map((s) => `<tr><td class="cell-strong">${esc(s.name)}</td><td><span class="score-pill ${s.score >= 75 ? 'a' : ''}">${esc(s.score)}</span></td>
           <td>${esc(s.band)}</td><td class="small">${esc(s.next_best_action)}</td>

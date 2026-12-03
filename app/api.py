@@ -52,6 +52,7 @@ from . import kms as kms_ctl
 from . import shared_state as shared
 from . import partners as cpm
 from . import inventory as ivt
+from . import today as today_mod
 from . import taxonomy as tax
 from . import automations as autm
 from . import money as money_rules
@@ -5615,7 +5616,17 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
 
     Batches all tenant operational collections into one RLS `documents_many`
     query so login and tab entry never fan out into 5 parallel serverless calls.
+
+    `?include=today` adds the Today queue (`docs/52`): hot leads, waiting deals
+    and missed calls. Only the Today page asks for it, so the 25-second
+    background refresh does not read the activity log.
     """
+    include = {
+        part.strip()
+        for part in (ctx.query.get("include", [""])[0] or "").split(",")
+        if part.strip()
+    }
+    want_today = "today" in include
     ctx.store.prefetch(
         (
             "contacts",
@@ -5629,7 +5640,7 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
             "conversations",
             "automations",
             "cp_registrations",
-        ),
+        ) + (("activities",) if want_today else ()),
         ctx.tid,
     )
     at = now()
@@ -5721,7 +5732,7 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
         if st_name not in ("lost",):
             weighted_val += round((d.get("value", 0) * (d.get("probability") or 0)) / 100)
 
-    return {
+    payload = {
         "me": me_payload,
         "csrf": sec.csrf_token(ctx.raw_token) if ctx.raw_token else None,
         "overview": ov,
@@ -5757,6 +5768,11 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
             "cp_registrations": len(ctx.store.all("cp_registrations", ctx.tid)),
         },
     }
+    if want_today:
+        payload["today"] = today_mod.build(
+            contacts, deals, ctx.store.all("activities", ctx.tid), convs, at
+        )
+    return payload
 
 
 @route("GET", r"/api/v1/analytics/forecast")

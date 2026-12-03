@@ -15,8 +15,8 @@ RE.views.agents = async () => {
       <div><h1>Agent fleet</h1>
         <div class="sub">Each agent is a scoped worker: declared scopes, allowlisted tools, spend cap, fail-closed guardrails. Skills improve only through the human approval queue.</div></div>
       <div class="actions">
-        <a class="btn" href="#/ailab" data-nav>Voice &amp; AI sandbox</a>
-        <button class="btn primary" data-act="new-agent">${icon('plus')}New agent</button>
+        <a class="btn" href="#/ailab" data-nav>Open test lab</a>
+        <button class="btn primary" data-act="new-agent">${icon('plus')}New helper</button>
       </div>
     </div>
 
@@ -38,19 +38,19 @@ RE.views.agents = async () => {
 
     <div class="grid g-3" style="margin-top:16px">
       <div class="card card-pad">
-        <h2>Learning loop</h2>
-        <p class="small muted" style="margin-top:6px">Observe → propose → evaluate → human approve → version bump → rollback available. Nothing goes live on the model's own say-so.</p>
-        <div class="row" style="margin-top:10px"><span class="chip amber">${learning.pending} pending</span><a class="btn sm right" href="#/learning">Open queue</a></div>
+        <h2>How helpers get better</h2>
+        <p class="small muted" style="margin-top:6px">Helpers suggest changes. A person checks each one before it is used, and any change can be undone.</p>${moreInfo(`Observe → propose → evaluate → human approve → version bump → rollback available. Nothing goes live on the model's own say-so.`)}
+        <div class="row" style="margin-top:10px"><span class="chip amber">${learning.pending} pending</span><a class="btn sm right" href="#/learning">Open Approvals</a></div>
       </div>
       <div class="card card-pad">
-        <h2>Voice stack</h2>
-        <p class="small muted" style="margin-top:6px">P50 turn latency target ≤ 650 ms, P95 ≤ 900 ms. Speech-to-speech via Sarvam (mr/hi/en) with an on-prem fallback; disclosure is mandatory in the first two turns.</p>
-        <button class="btn sm" style="margin-top:10px" data-act="voice-test-quick">${icon('phone')}Run a simulated call</button>
+        <h2>Phone helper</h2>
+        <p class="small muted" style="margin-top:6px">The AI phone helper speaks Marathi, Hindi and English, and always says it is an AI.</p>${moreInfo(`P50 turn latency target ≤ 650 ms, P95 ≤ 900 ms. Speech-to-speech via Sarvam (mr/hi/en) with an on-prem fallback; disclosure is mandatory in the first two turns.`)}
+        <button class="btn sm" style="margin-top:10px" data-act="voice-test-quick">${icon('phone')}Try a practice call</button>
       </div>
       <div class="card card-pad">
-        <h2>Model routing</h2>
-        <p class="small muted" style="margin-top:6px">Data-residency-aware: high-sensitivity prompts route to the on-prem model; medium routes to an India-resident provider; only low-sensitivity traffic leaves the region — and only with tenant consent.</p>
-        <button class="btn sm" style="margin-top:10px" data-act="show-providers">${icon('layers')}View providers</button>
+        <h2>Where the AI runs</h2>
+        <p class="small muted" style="margin-top:6px">Private buyer details stay in India. Other text can go abroad only if you allow it.</p>${moreInfo(`Data-residency-aware: high-sensitivity prompts route to the on-prem model; medium routes to an India-resident provider; only low-sensitivity traffic leaves the region — and only with tenant consent.`)}
+        <button class="btn sm" style="margin-top:10px" data-act="show-providers">${icon('layers')}See AI services</button>
       </div>
     </div>`,
   };
@@ -80,7 +80,7 @@ RE.actions['open-agent'] = async (el) => {
             <dt>Claim set</dt><dd class="mono">${esc(a.guardrails.claim_set)}</dd>
           </dl>
           <div class="divider"></div>
-          <h3>Guardrails</h3>
+          <h3>Safety limits</h3>
           <div class="small muted" style="margin-top:6px">Human approval required for:</div>
           <div class="row wrap" style="margin-top:6px">${(a.guardrails.human_approval_for || []).map((g) => `<span class="chip amber xs">${esc(g)}</span>`).join('')}</div>
           <div class="row wrap" style="margin-top:8px">
@@ -89,7 +89,7 @@ RE.actions['open-agent'] = async (el) => {
           </div>
         </div>
         <div class="card card-pad" style="box-shadow:none">
-          <h3>Skills (versioned)</h3>
+          <h3>Skills</h3>
           <div style="margin-top:10px">${a.skills.map((s) => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--border)">
             <div><div class="small b">${esc(s.name)}</div><div class="xs muted">v${esc(s.version)} · ${esc(s.origin)} · lift ${pct(s.lift || 0)}</div></div>
             <span class="spacer"></span>${stageChip(s.status)}</div>`).join('') || '<div class="empty">No skills promoted yet.</div>'}</div>
@@ -105,7 +105,7 @@ RE.actions['open-agent'] = async (el) => {
       </div>
 
       <div class="card" style="margin-top:14px">
-        <div class="card-head"><h3>Tool manifest (MCP gateway)</h3><span class="chip grey xs">${tools.catalog_size} tools in catalogue</span>
+        <div class="card-head"><h3>Tools this helper may use</h3><span class="chip grey xs">${tools.catalog_size} tools in catalogue</span>
           <span class="right xs muted">deny-by-default · per-call scope revalidation</span></div>
         <div class="table-wrap"><table class="data">
           <thead><tr><th>Tool</th><th>Risk</th><th>Scopes</th><th>Authorised</th><th>Approval</th></tr></thead>
@@ -117,7 +117,7 @@ RE.actions['open-agent'] = async (el) => {
       </div>
 
       <div class="card" style="margin-top:14px">
-        <div class="card-head"><h3>Dry-run console</h3><span class="chip blue xs">guardrails active</span></div>
+        <div class="card-head"><h3>Practice run</h3><span class="chip blue xs">guardrails active</span></div>
         <div class="card-body">
           <form data-form="run-agent" data-agent="${esc(a.id)}">
             <div class="field"><label>Input (try a prompt-injection payload — it will be blocked)</label>
@@ -131,12 +131,12 @@ RE.actions['open-agent'] = async (el) => {
       </div>
 
       <div class="card" style="margin-top:14px">
-        <div class="card-head"><h3>Voice simulation</h3><span class="chip violet xs">mr / hi / en</span></div>
+        <div class="card-head"><h3>Practice call</h3><span class="chip violet xs">mr / hi / en</span></div>
         <div class="card-body">
           <div class="row wrap" style="margin-bottom:10px">
             <select class="input" id="voice-lang" style="width:140px"><option value="mr">Marathi</option><option value="hi">Hindi</option><option value="en">English</option></select>
             <button class="btn sm primary" data-act="run-voice" data-agent="${esc(a.id)}">${icon('phone')}Simulate call</button>
-            <span class="xs muted">Disclosure, consent check, call window and recording notice are all enforced before the first turn.</span>
+            <span class="xs muted">Before it speaks, the helper checks permission and calling hours, and says the call is recorded.</span>
           </div>
           <div id="voice-out"></div>
         </div>
@@ -178,7 +178,7 @@ STATUS: ${esc(res.status)}
 REASON: ${esc(res.reason || '—')}
 SCORE: ${esc((res.guardrail || {}).score)}
 FINDINGS: ${esc(((res.guardrail || {}).findings || []).map((f) => f.category).join(', '))}</div>
-      <div class="small" style="margin-top:8px;color:var(--emerald)">Fail-closed: the agent refused to execute and wrote an audit entry.</div>`;
+      <div class="small" style="margin-top:8px;color:var(--emerald)">Stopped for safety. The helper did nothing, and this was written to the log.</div>`;
   } catch (err) {
     out.innerHTML = `<div class="evidence">${esc(err.message)}</div>`;
   }
@@ -201,11 +201,11 @@ RE.actions['run-voice'] = async (el) => {
           <div class="meta">${esc(t.who)} · ${esc(t.ms)} ms ${t.tag ? '· ' + esc(t.tag) : ''}</div></div>`).join('')}
       </div>
       <div class="grid g-2" style="margin-top:10px">
-        <div class="card card-pad" style="box-shadow:none"><h3>Extracted slots</h3>
+        <div class="card card-pad" style="box-shadow:none"><h3>What we learned</h3>
           <dl class="kv" style="margin-top:8px">${Object.entries(res.extracted).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(', ') : v)}</dd>`).join('')}</dl></div>
         <div class="card card-pad" style="box-shadow:none"><h3>Outcome</h3>
           <div class="small muted" style="margin-top:6px">${esc(res.outcome)} · slots offered: ${esc(res.slots_offered.join(', '))}</div>
-          <div class="xs muted" style="margin-top:8px">The transcript, recording consent and outcome are written to the lead timeline; recordings are retained 12 months (TRAI).</div></div>
+          <div class="xs muted" style="margin-top:8px">The words, the recording permission and the result are saved in the buyer’s history. Recordings are kept for 12 months.</div></div>
       </div>`;
   } catch (err) {
     out.innerHTML = `<div class="evidence">${esc(err.message)}</div>`;
@@ -249,7 +249,7 @@ RE.actions['new-agent'] = () => {
       </div>
       <div class="field"><label>Tools (comma separated)</label><input class="input" name="tools" value="crm.lookup_contact, calendar.offer_slots, whatsapp.send_template"></div>
       <div class="field"><label>Scopes (comma separated)</label><input class="input" name="scopes" value="contacts:read, calendar:write, messages:send, templates:read"></div>
-      <p class="hint">Tools outside the declared scopes are denied at call time — the manifest is recomputed on every run.</p>
+      <p class="hint">A helper can only use the tools it was given.</p>${moreInfo(`Tools outside the declared scopes are denied at call time — the manifest is recomputed on every run.`)}
     </form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-agent">Create agent</button>`,
   });
@@ -279,9 +279,9 @@ RE.actions['mcp-catalog'] = async () => {
   const anyAgent = agents.agents[0];
   const tools = await api(`/api/v1/agents/${anyAgent.id}/tools`);
   modal({
-    title: 'MCP tool catalogue (gateway)',
+    title: 'Tools helpers may use',
     wide: true,
-    body: `<p class="small muted">Tools are the real attack surface. This catalogue is deny-by-default: an agent only sees the tools it declares, scopes are revalidated on each call, and irreversible or outbound operations park for human approval. Signed descriptions prevent tool-poisoning between servers.</p>
+    body: `<p class="small muted">These are the tools helpers may use. Risky actions wait for a person to approve them.</p>${moreInfo(`Tools are the real attack surface. This catalogue is deny-by-default: an agent only sees the tools it declares, scopes are revalidated on each call, and irreversible or outbound operations park for human approval. Signed descriptions prevent tool-poisoning between servers.`)}
       <div class="table-wrap" style="margin-top:10px"><table class="data">
         <thead><tr><th>Tool</th><th>Risk class</th><th>Required scopes</th></tr></thead>
         <tbody>${tools.tools.map((t) => `<tr><td class="mono">${esc(t.name)}</td><td>${stageChip(t.risk === 'irreversible' ? 'critical' : t.risk)}</td>
@@ -303,7 +303,7 @@ RE.actions['show-providers'] = () => {
         <tr><td class="cell-strong">Google</td><td class="mono small">gemini-3-flash / pro</td><td>in-asia</td><td><span class="chip blue xs">regional</span></td></tr>
         <tr><td class="cell-strong">JEV</td><td class="mono small">jev-ultrafast</td><td>in</td><td><span class="chip green xs">research-only</span></td></tr>
       </tbody></table>
-      <p class="hint" style="margin-top:10px">Sensitivity is classified per prompt. High-sensitivity (PII-bearing) prompts never route to a non-resident provider unless the tenant owner has explicitly enabled cross-border transfer.</p>`,
+      <p class="hint" style="margin-top:10px">Private buyer details never leave India unless the owner allows it.</p>${moreInfo(`Sensitivity is classified per prompt. High-sensitivity (PII-bearing) prompts never route to a non-resident provider unless the tenant owner has explicitly enabled cross-border transfer.`)}`,
     foot: `<button class="btn primary" data-act="close-modal">Close</button>`,
   });
 };
@@ -342,16 +342,11 @@ RE.views.learning = async () => {
       <div class="actions"><span class="chip amber">${res.pending} pending</span></div>
     </div>
 
-    <div class="card" style="margin-bottom:14px">
-      <div class="card-head"><h2>The loop</h2><span class="sub">observe → propose → shadow-evaluate → human gate → version bump → monitor → rollback</span></div>
-      <div class="card-body grid g-4">
-        ${[['1. Observe', 'Calls, chats, outcomes, objections, no-shows — tenant-scoped only.', 'green'],
-           ['2. Propose', 'Model drafts a candidate skill with evidence and expected lift.', 'blue'],
-           ['3. Gate', 'Humans review risk, scope changes and RERA claim-set impact.', 'amber'],
-           ['4. Promote', 'Versioned skill ships behind a canary; one-click rollback pinned.', 'violet']].map(([h, t, c]) => `
-          <div class="matrix-item"><div class="c"><span class="chip ${c} xs">${esc(h)}</span></div><div class="d">${esc(t)}</div></div>`).join('')}
-      </div>
-    </div>
+    ${moreInfo(`<div class="grid g-4">${[['1. Watch', 'The helper learns from your own calls and chats.', 'green'],
+           ['2. Suggest', 'It suggests a better way and shows why.', 'blue'],
+           ['3. You check', 'You approve it or say no. Nothing changes without you.', 'amber'],
+           ['4. Use or undo', 'Approved changes go live and can be undone with one click.', 'violet']].map(([h, t, c]) => `
+          <div class="matrix-item"><div class="c"><span class="chip ${c} xs">${esc(h)}</span></div><div class="d">${esc(t)}</div></div>`).join('')}</div>`, 'How approvals work')}
 
     ${pending.map((p) => `<div class="card" style="margin-bottom:12px">
       <div class="card-head">
@@ -389,7 +384,7 @@ RE.views.learning = async () => {
     </div>`).join('') || '<div class="card card-pad empty">No proposals awaiting review. New ones appear here automatically as agents accumulate evidence.</div>'}
 
     <div class="card">
-      <div class="card-head"><h2>Decision history</h2><span class="sub">immutable, with reviewer and note</span></div>
+      <div class="card-head"><h2>Past decisions</h2><span class="sub">immutable, with reviewer and note</span></div>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>Skill</th><th>Agent</th><th>Risk</th><th>Decision</th><th>Reviewer</th><th>Note</th><th>When</th><th></th></tr></thead>
         <tbody>${decided.map((p) => `<tr><td class="cell-strong">${esc(p.title)}</td><td class="small">${esc(p.agent_name || '')}</td>
@@ -408,7 +403,7 @@ RE.actions['decide'] = async (el) => {
   const needsAck = decision === 'approve' && (risk === 'high' || risk === 'critical');
   modal({
     title: decision === 'approve' ? 'Approve & promote skill' : 'Reject proposal',
-    body: `<p class="small muted">This decision is written to the hash-chained audit log with your name and a timestamp. Promotions bump the agent's skill version and can be rolled back.</p>
+    body: `<p class="small muted">Your choice is saved with your name and the time. You can undo it later.</p>${moreInfo(`This decision is written to the hash-chained audit log with your name and a timestamp. Promotions bump the agent's skill version and can be rolled back.`)}
       <div class="field"><label>Review note</label><textarea class="input" id="decision-note" placeholder="Why are you approving/rejecting? (kept for governance)"></textarea></div>
       ${needsAck ? `<div class="check"><input type="checkbox" id="ack"><label for="ack" style="font-weight:400">I acknowledge this is a <b>${esc(risk)}-risk</b> change: it alters outbound behaviour and needs monitoring for 72 hours.</label></div>` : ''}`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button>
@@ -466,7 +461,7 @@ RE.actions['dual-llm-intake'] = () => {
     title: 'Dual-LLM Quarantined Document Intake (Reader → Schema → Planner)',
     wide: true,
     body: `<form data-form="run-dual-llm-intake">
-      <p class="xs muted" style="margin-bottom:8px">Untrusted broker/buyer text is parsed by an isolated Quarantined Reader with zero tools/secrets. Only typed facts reach the Privileged Planner.</p>
+      <p class="xs muted" style="margin-bottom:8px">Messages from outside are read by a locked-down reader first, so tricks hidden in them cannot take over a helper.</p>${moreInfo(`Untrusted broker/buyer text is parsed by an isolated Quarantined Reader with zero tools/secrets. Only typed facts reach the Privileged Planner.`)}
       <div class="field"><label>Document filename</label><input class="input" name="filename" value="broker-sheet-plot47.txt" maxlength="100"></div>
       <div class="field"><label>Untrusted document text</label><textarea class="input" name="text" rows="5" required maxlength="10000">Godavari Heights Phase II — Survey 47/2B
 MahaRERA: P51100048291 · Carpet area 1240 sqft · Quoted price ₹78 Lakh.
@@ -508,7 +503,7 @@ RE.views.automation = async () => {
     </div>
     ${dlq.dead_letters && dlq.dead_letters.length ? `
     <div class="card" style="margin-bottom:14px;border-color:#f6cdc9">
-      <div class="card-head"><h2>Dead-Letter Queue (${dlq.dead_letters.length})</h2><span class="chip red xs">max retries exhausted · step-idempotent replay</span></div>
+      <div class="card-head"><h2>Failed sends (${dlq.dead_letters.length})</h2><span class="chip red xs">max retries exhausted · step-idempotent replay</span></div>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>Run</th><th>Automation</th><th>Step</th><th>Error</th><th></th></tr></thead>
         <tbody>${dlq.dead_letters.map((r) => `<tr>
@@ -545,11 +540,11 @@ RE.views.automation = async () => {
     </div>
 
     <div class="card" style="margin-top:14px">
-      <div class="card-head"><h2>What a "test" actually does</h2></div>
+      <div class="card-head"><h2>What a test checks</h2></div>
       <div class="card-body grid g-3">
-        <div class="matrix-item"><div class="c">${icon('shield')}Compliance pre-flight</div><div class="d">DNC scrub, consent lookup, call-window check, frequency cap — a dry run that fails loudly instead of sending silently.</div></div>
-        <div class="matrix-item"><div class="c">${icon('sparkles')}Guardrail inspection</div><div class="d">Templates and AI-drafted copy pass through the same injection/PII inspector used for live traffic.</div></div>
-        <div class="matrix-item"><div class="c">${icon('clock')}Idempotency</div><div class="d">Every send carries an idempotency key so a retried webhook cannot double-message a buyer.</div></div>
+        <div class="matrix-item"><div class="c">${icon('shield')}Rules</div><div class="d">Do-not-call list, permission, calling hours and how often. A test stops instead of sending.</div></div>
+        <div class="matrix-item"><div class="c">${icon('sparkles')}Safety filter</div><div class="d">Messages are checked for private data and tricks, the same as real ones.</div></div>
+        <div class="matrix-item"><div class="c">${icon('clock')}No double messages</div><div class="d">Each send has its own number, so a buyer never gets the same message twice.</div></div>
       </div>
     </div>`,
   };
@@ -588,7 +583,7 @@ RE.actions['test-automation'] = async (el) => {
         <span class="chip green xs">template approved</span><span class="chip blue xs">frequency cap ok</span></div>
       <div class="evidence">GUARDRAIL: action=${esc(res.inspection.action)} score=${esc(res.inspection.score)}
 FINDINGS: ${esc((res.inspection.findings || []).map((f) => f.category).join(', ') || 'none')}</div>
-      <p class="small muted" style="margin-top:10px">In production this same call runs against the real recipient and writes an audit entry with the decision, the gate results and the idempotency key.</p>`,
+      <p class="small muted" style="margin-top:10px">In real use, this goes to the real person and is written to the log.</p>${moreInfo(`In production this same call runs against the real recipient and writes an audit entry with the decision, the gate results and the idempotency key.`)}`,
     foot: `<button class="btn primary" data-act="close-modal">Close</button>`,
   });
 };
@@ -630,8 +625,8 @@ RE.views.research = async () => {
     html: `
     <div class="page-head">
       <div><h1>JEV research &amp; content scoring</h1>
-        <div class="sub">JEV runs in research-only mode: it scores public video metadata for intent and angle, then produces a content brief. It cannot publish — publishing stays human-gated for brand-safety and RERA advertising liability.</div></div>
-      <div class="actions"><button class="btn primary" data-act="jev-run">${icon('target')}New research job</button></div>
+        <div class="sub">The research helper studies public videos and writes a content idea. It never posts anything.</div>${moreInfo(`JEV runs in research-only mode: it scores public video metadata for intent and angle, then produces a content brief. It cannot publish — publishing stays human-gated for brand-safety and RERA advertising liability.`)}</div>
+      <div class="actions"><button class="btn primary" data-act="jev-run">${icon('target')}New research</button></div>
     </div>
 
     <div class="card" style="margin-bottom:14px">
@@ -658,16 +653,16 @@ RE.views.research = async () => {
 
     <div class="grid g-3">
       <div class="card card-pad">
-        <h2>Scoring rubric</h2>
-        <p class="small muted" style="margin-top:6px">Intent match · local relevance · document/authority angle · comment-question density · freshness · channel authority. Weighted, explainable, stored with the job.</p>
+        <h2>How ideas are scored</h2>
+        <p class="small muted" style="margin-top:6px">Fit · local interest · paperwork angle · buyer questions · freshness · channel reach.</p>${moreInfo(`Intent match · local relevance · document/authority angle · comment-question density · freshness · channel authority. Weighted, explainable, stored with the job.`)}
       </div>
       <div class="card card-pad">
-        <h2>Guardrails</h2>
-        <p class="small muted" style="margin-top:6px">Research-only toolset (<code>youtube.search</code>, <code>video.score</code>, <code>content.brief</code>, <code>web.fetch_safe</code>). No publish, no ad-spend, no outbound messaging.</p>
+        <h2>Limits</h2>
+        <p class="small muted" style="margin-top:6px">It can only search, score and write ideas. It cannot post, spend money or message anyone.</p>${moreInfo(`Research-only toolset (<code>youtube.search</code>, <code>video.score</code>, <code>content.brief</code>, <code>web.fetch_safe</code>). No publish, no ad-spend, no outbound messaging.`)}
       </div>
       <div class="card card-pad">
-        <h2>Feedback</h2>
-        <p class="small muted" style="margin-top:6px">Published assets are linked back to lead volume and CPL so the scoring model learns from real outcomes — via the human gate, never automatically.</p>
+        <h2>Learning from results</h2>
+        <p class="small muted" style="margin-top:6px">Posted videos are linked to the leads they bring. A person reviews what the helper learns.</p>${moreInfo(`Published assets are linked back to lead volume and CPL so the scoring model learns from real outcomes — via the human gate, never automatically.`)}
       </div>
     </div>`,
   };
@@ -678,7 +673,7 @@ RE.actions['jev-run'] = () => {
     title: 'New JEV research job',
     body: `<form data-form="jev"><div class="field"><label>Topic / question</label>
       <input class="input" name="topic" required maxlength="160" value="plots in Nanded for investment 2027"></div>
-      <p class="hint">JEV searches public video metadata, scores intent and angle, and drafts a brief. It never publishes.</p></form>`,
+      <p class="hint">The research helper looks at public videos and writes a short idea. It never posts.</p></form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="jev">Run research</button>`,
   });
 };
@@ -780,7 +775,7 @@ RE.actions['pack-exchange'] = async () => {
     });
     modal({
       title: 'Signed Skill & Funnel Template Pack Exchange',
-      body: `<div class="small muted">HMAC-SHA256 signed manifest (<code>${esc(exp.pack.signature.slice(0, 20))}…</code>) — tampered or RERA-violating packs are rejected on import.</div>
+      body: `<div class="small muted">This pack is signed, so changed or unsafe packs are refused.</div>${moreInfo(`HMAC-SHA256 signed manifest (<code>${esc(exp.pack.signature.slice(0, 20))}…</code>) — tampered or RERA-violating packs are rejected on import.`)}
         <form data-form="pack-import" style="margin-top:10px">
           <div class="field"><label>Exported / Paste Signed Pack JSON</label>
             <textarea class="input mono" name="pack_json" rows="7">${esc(JSON.stringify(exp.pack, null, 2))}</textarea></div>
@@ -839,7 +834,7 @@ RE.actions['ap2-commerce-modal'] = async () => {
     const mRes = await api('/api/v1/commerce/mandates');
     modal({
       title: 'AP2 / ACP Agentic Commerce Mandates',
-      body: `<div class="small muted">Human-bounded signed <code>ap2_…</code> hold and booking settlement mandates — agents cannot exceed the cap or bypass regional RERA/Trakheesi/CEA gates.</div>
+      body: `<div class="small muted">Helpers can hold or book only within the limit you set, and must follow RERA rules.</div>${moreInfo(`Human-bounded signed <code>ap2_…</code> hold and booking settlement mandates — agents cannot exceed the cap or bypass regional RERA/Trakheesi/CEA gates.`)}
         <div class="evidence" style="margin-top:10px">Active / Historical Mandates: ${esc(mRes.count)}</div>`,
       foot: `<button class="btn primary" data-act="close-modal">Done</button>`,
     });

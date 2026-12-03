@@ -1,3 +1,50 @@
+## 1.41.0 — 2026-11-30 (Simple navigation: eight hubs, a Today queue, plain language and accessibility)
+
+Makes the CRM usable by a new, non-technical person without a guide
+(`docs/52-SIMPLE-NAVIGATION-TODAY-QUEUE-AND-PLAIN-LANGUAGE.md`). No route id,
+permission, consent, quiet-hours or RERA rule changed; no database migration.
+
+- **Eight hubs in the order of the working day** (`web/js/core.js`): Today, Messages,
+  Contacts, Deals, Properties (daily work) · Marketing, Reports (grow) · Settings (setup),
+  each with 1–7 tabs. Menus are filtered by role in the UI only; the server still decides.
+  Phone bar: Today, Messages, Deals, Properties, More. One `h1` per page with a one-sentence
+  hint; at most three header buttons, the rest under **More**. Dark mode, larger text and
+  solid backgrounds live in the account menu and are stored on the device only.
+- **Today queue** (`app/today.py`, `GET /api/v1/bootstrap?include=today`): hot leads
+  (score ≥ 75, open), deals waiting ≥ 48 h, and unanswered inbound calls from the last
+  7 days with no follow-up. Computed from documents the bootstrap already loads; rows carry
+  no phone, e-mail or message body. My day reads top to bottom: reply now → missed calls →
+  new leads → visits → hot leads → deals waiting → to-do.
+- **Contact side panel:** I called · Message · Book visit · Move step, a consent strip and
+  history in plain words. **Behaviour change (review):** the always-disabled **Call** button
+  is replaced by **I called**, which logs the outcome of a call made from the agent's own
+  phone (`POST /api/v1/contacts/{id}/calls`); the app never dials or unmasks a number.
+- **Deal board:** drag a card or pick a step; nothing moves until the server agrees, and a
+  refused move snaps back with the reason. Phone columns snap; no sideways page scroll.
+- **Plain-language pass** over every screen; technical detail moves into a collapsed
+  **More info** box (`moreInfo()`). Unconnected services say **Practice mode**.
+- **Accessibility:** `a11yEnhance()` links field labels, gives scroll areas a tab stop and
+  makes clickable rows keyboard-operable; accessible names for search and account buttons;
+  contrast fixes in dark mode and on sold plots. axe-core 4 on 100 local page views
+  (25 screens × desktop/phone × light/dark): 220 violating nodes → 0. Not a conformance claim.
+- **Fixed:** 28 dialog **Save** buttons that did nothing (forms without ids); **Move step**
+  from a contact patched `/deals/{contact id}`; channel-partner accounts shown as **Owner**
+  in the Team role list; 923 px sideways overflow of the deal board on phones; toasts
+  covering the side panel's buttons.
+- **Tests:** `tests/test_today_queue.py` (9). Assets `?v=1.41.0`; service worker
+  `re-v1.41.0-simple-ui`.
+
+Also recorded here — shipped earlier on `integration/crm-and-marketing-website` without a
+changelog entry:
+
+- `4db7cfc` — the lead list's stage chips and search now combine correctly; records written
+  by one server instance become visible to the others (per-request sync that reloads only
+  what changed), and a stale copy can no longer undo a session revocation or resurrect a
+  deleted record.
+- `d22ed0d` — website enquiries reach the CRM on a protected Preview: the website bundle
+  sends same-origin credentials instead of `credentials: 'omit'`, which had turned every
+  submission into a sign-in redirect.
+
 ## 1.39.0 — 2026-11-17 (Stateless W3C OTLP Observability, Enterprise OIDC/SSO & Automated `sa11y` WCAG 2.2 AA Gate)
 
 Closes Competitive Benchmark Gaps #5 and #6

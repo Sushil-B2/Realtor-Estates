@@ -343,3 +343,38 @@ The operator supplied the credentials; the last mile was still not free:
    `.env.local`, the HTTP suite had silently started writing rows into production.
 6. Live: `/healthz` reports `backend: postgres`, `documents: 225`, latency ≈460 ms;
    45 tests green against both the local stand-in and Neon.
+
+## 2026-11-30 — Simple UI (v1.41.0)
+
+The brief: a fifth-grader should be able to use it with no guide. The honest starting point was
+screenshots of every screen (`before-*`): ten-plus menus, dense paragraphs about AEAD, SSRF and
+"zero-blockage Local Twins", and a home screen that showed KPIs instead of who needs a reply.
+
+1. **Navigation first.** Adopted the eight-hub layout from the design "Bible" (Today, Messages,
+   Contacts, Deals, Properties · Marketing, Reports · Settings). Route ids were kept so nothing
+   behind them moved; the shell now owns the heading and the buttons, and a view's own page head
+   is folded into it.
+2. **A real "My day".** `app/today.py` adds hot leads, waiting deals and missed calls to the
+   bootstrap payload as pure functions over already-loaded documents. The first version missed a
+   follow-up made in the same second as the missed call (`>` instead of `>=`); a test caught it.
+3. **The dead buttons.** A browser probe of the cost sheet showed its **Save** sent nothing. The
+   cause was generic: dialog footers used `form=` ids that the forms never had. Twenty-eight
+   dialogs were affected — cost sheet, to-do, funnels, campaigns, invite user. All fixed.
+4. **The drag test that lied.** Playwright reported "no PATCH" for a drag. The drag worked; the
+   target column was scrolled out of view. The real phone bug was elsewhere: visually hidden
+   labels are absolutely positioned, the board's containers were not, so the labels escaped the
+   scroll area and stretched the page to 2,483 px. `position: relative` on the containers fixed it.
+5. **Rate limits are real.** The harness logged in so often that `auth_account` (10 per 15 min)
+   locked the demo owner out. The browser scripts now reuse one saved session.
+6. **Plain words, nothing lost.** Every long technical sentence was rewritten in one short line,
+   with the original kept in a collapsed **More info** box. Two rewrites put `${moreInfo(…)}`
+   inside single-quoted strings and printed the template literally; a rendered-text scan
+   (`$\{`, `undefined`, `NaN`) found both.
+7. **Found while looking:** channel partners appeared as **Owner** in the team list (their role was
+   not an option, so the browser showed the first one); **Move step** on a contact patched a deal
+   route with a contact id; the **Call** button could never be enabled because no endpoint returns
+   an unmasked number — replaced by **I called**, which logs the outcome instead.
+8. **Accessibility.** axe-core on 100 page views found 220 problems (unnamed search button on
+   phones, unlabelled form fields, unfocusable scroll areas, dark-mode contrast). One shared
+   post-render pass (`a11yEnhance`) fixed most of them; the rest were local. Result: 0 — from an
+   automated scan, which is not a conformance claim.

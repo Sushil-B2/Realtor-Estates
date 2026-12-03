@@ -15,9 +15,9 @@ RE.views.funnels = async () => {
       <div><h1>Funnels &amp; website</h1>
         <div class="sub">Buyer-facing surfaces render server-side with escaped output, so they work on a 2G phone with JavaScript disabled — and they capture consent before anything else happens.</div></div>
       <div class="actions">
-        <button class="btn" data-act="marketing-trust-pack-modal">Govt. Trust &amp; Cost Pack</button>
-        <a class="btn" href="/site" target="_blank" rel="noopener noreferrer">${icon('eye')}Open public site</a>
-        <button class="btn primary" data-act="new-funnel">${icon('plus')}New funnel</button>
+        <button class="btn" data-act="marketing-trust-pack-modal">Trust badges</button>
+        <a class="btn" href="/site" target="_blank" rel="noopener noreferrer">${icon('eye')}View website</a>
+        <button class="btn primary" data-act="new-funnel">${icon('plus')}New form page</button>
       </div>
     </div>
 
@@ -32,7 +32,7 @@ RE.views.funnels = async () => {
             <span class="chip grey xs mono">/f/${esc(f.slug)}</span>
             <span class="chip blue xs">${fmtNum(f.visits)} visits</span>
             <span class="chip green xs">${fmtNum(f.submissions)} leads</span>
-            <span class="chip brand xs">${pct(f.submissions / Math.max(1, f.visits))} CVR</span>
+            <span class="chip brand xs" title="Visitors who filled the form">${pct(f.submissions / Math.max(1, f.visits))} filled the form</span>
           </div>
           <div class="divider"></div>
           <div class="row">
@@ -56,19 +56,19 @@ RE.views.funnels = async () => {
     </div>
 
     <div class="grid g-3">
-      <div class="card card-pad"><h2>Why doc-pack funnels convert</h2>
-        <p class="small muted" style="margin-top:6px">The buyer's real question is "is the title clean?", not "when can I visit?". Funnels that lead with 7/12, NA order and encumbrance status convert materially better than price-led pages.</p></div>
-      <div class="card card-pad"><h2>Consent-first forms</h2>
-        <p class="small muted" style="margin-top:6px">Every form carries a purpose-bound consent checkbox, a notice version and a honeypot field. No consent, no contact — enforced in the API, not the page.</p></div>
-      <div class="card card-pad"><h2>Workspace</h2>
-        <p class="small muted" style="margin-top:6px">Plan <b>${esc(tenant.plan)}</b> · region ${esc(tenant.region)} · quiet hours ${esc((tenant.settings.quiet_hours || []).join('–'))} IST · AI disclosure <b>always on</b>.</p></div>
+      <div class="card card-pad"><h2>Show the papers first</h2>
+        <p class="small muted" style="margin-top:6px">Buyers first ask: “Are the land papers clean?” Pages that show the 7/12 and NA order first get more replies than pages that lead with price.</p></div>
+      <div class="card card-pad"><h2>Every form asks permission</h2>
+        <p class="small muted" style="margin-top:6px">Each form has a “You may contact me” tick box. No tick means no calls or messages.</p>${moreInfo(`Every form carries a purpose-bound consent checkbox, a notice version and a honeypot field. No consent, no contact — enforced in the API, not the page.`)}</div>
+      <div class="card card-pad"><h2>Your account</h2>
+        <p class="small muted" style="margin-top:6px">Plan <b>${esc(tenant.plan)}</b> · no calls or messages ${esc((tenant.settings.quiet_hours || []).join('–'))} · the AI always says it is an AI.</p>${moreInfo(`Region ${esc(tenant.region)} · quiet hours are India time (IST).`)}</div>
     </div>`,
   };
 };
 
 RE.actions['new-funnel'] = () => {
   modal({
-    title: 'New funnel',
+    title: 'New form page',
     body: `<form data-form="create-funnel">
       <div class="grid g-2">
         <div class="field"><label>Name</label><input class="input" name="name" required maxlength="100"></div>
@@ -109,9 +109,9 @@ RE.actions['marketing-trust-pack-modal'] = async () => {
     pack = await api('/api/v1/properties/' + encodeURIComponent(firstProp.id) + '/marketing-trust-pack');
   }
   modal({
-    title: 'Marketing Govt.-Verified Trust Badges & All-In Cost Pack',
+    title: 'Trust badges and full price sheet',
     wide: true,
-    body: `<p class="small muted">Badges only light up when backed by actual MahaRERA, Collector NA, fresh 7/12 (≤30 days, zero active Boja), 30-year Title Search, and Bank APF records — zero unverified marketing claims.</p>
+    body: `<p class="small muted">A badge shows only when the real paper is on file: MahaRERA number, NA order, a 7/12 less than 30 days old, a title search and a bank approval.</p>
       <form data-form="bind-funnel-trust-pack" class="grid g-2" style="margin-top:10px">
         <div class="field"><label>Property</label><select class="input" name="property_id">
           ${props.map((p) => `<option value="${esc(p.id)}">${esc(p.title)} (${esc(p.city || 'Nanded')})</option>`).join('')}
@@ -184,7 +184,7 @@ RE.actions['edit-page'] = async (el) => {
       <div class="field"><label>Title</label><input class="input" name="title" value="${esc(p.title)}" maxlength="120"></div>
       <div class="field"><label>Body</label><textarea class="input" name="body" style="min-height:130px">${esc(p.body)}</textarea></div>
       <div class="check"><input type="checkbox" name="published" id="pp" ${p.published ? 'checked' : ''}><label for="pp" style="font-weight:400">Published</label></div>
-      <p class="hint">Content is HTML-escaped on render. Markdown is not interpreted — deliberately.</p>
+      <p class="hint">Plain text only.</p>
     </form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="edit-page">Save page</button>`,
   });
@@ -243,7 +243,7 @@ RE.views.social = async () => {
           <td>${stageChip(p.status)}</td>
           <td class="small muted">${p.engagement ? `${fmtNum(p.engagement.likes)} ♥ · ${fmtNum(p.engagement.comments)} 💬` : '—'}</td>
           <td class="row">${p.status !== 'published' ? `<button class="btn sm" data-act="publish-post" data-id="${esc(p.id)}">Publish</button>` : ''}
-            <button class="btn sm ghost" data-act="draft-social-ai" data-id="${esc(p.id)}">${icon('sparkles')}</button></td></tr>`).join('')}</tbody>
+            <button class="btn sm ghost" data-act="draft-social-ai" data-id="${esc(p.id)}" aria-label="Write with AI" title="Write with AI">${icon('sparkles')}</button></td></tr>`).join('')}</tbody>
       </table></div>
     </div>`,
   };
@@ -302,8 +302,8 @@ RE.views.ads = async () => {
       <div><h1>Paid campaigns</h1>
         <div class="sub">Offline-conversion feedback closes the loop: "site visit happened" is uploaded back to Google/Meta so bidding optimises for visits, not clicks.</div></div>
       <div class="actions">
-        <button class="btn" data-act="ads-spend-policy">${icon('shield')}Spend Cap Policy</button>
-        <button class="btn" data-act="run-ads-autopilot">${icon('bolt')}Run Autopilot</button>
+        <button class="btn" data-act="ads-spend-policy">${icon('shield')}Spending limit</button>
+        <button class="btn" data-act="run-ads-autopilot">${icon('bolt')}Auto-adjust ads</button>
         <button class="btn primary" data-act="new-campaign">${icon('plus')}New campaign</button>
       </div>
     </div>
@@ -331,17 +331,17 @@ RE.views.ads = async () => {
 
     <div class="grid g-2">
       <div class="card">
-        <div class="card-head"><h2>Guardrails on spend</h2></div>
+        <div class="card-head"><h2>Spending limits</h2></div>
         <div class="card-body">
-          <div class="small muted">Budget raises above 5× the current daily cap are refused with <code>APPROVAL_REQUIRED</code> — the same failure mode as an agent quietly scaling spend. Owner approval is required, and the change is audit-logged.</div>
+          <div class="small muted">Raising the daily budget more than 5 times needs the owner’s OK.</div>${moreInfo(`Budget raises above 5× the current daily cap are refused with <code>APPROVAL_REQUIRED</code> — the same failure mode as an agent quietly scaling spend. Owner approval is required, and the change is audit-logged.`)}
           <div class="divider"></div>
           <div class="row xs"><span class="chip amber xs">denial-of-wallet guard</span><span class="chip blue xs">offline conversions</span><span class="chip green xs">consent-checked audiences</span></div>
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>Attribution</h2></div>
+        <div class="card-head"><h2>Which ads bring visits</h2></div>
         <div class="card-body">
-          <div class="small muted">Click IDs and consent-safe identifiers are stored against the lead. When a site visit or booking happens, the conversion is uploaded back to the platform within the hour — with the buyer's advertising consent recorded.</div>
+          <div class="small muted">When a lead visits a site or books, we tell the ad platform — only if the buyer agreed.</div>${moreInfo(`Click IDs and consent-safe identifiers are stored against the lead. When a site visit or booking happens, the conversion is uploaded back to the platform within the hour — with the buyer's advertising consent recorded.`)}
         </div>
       </div>
     </div>`,
@@ -459,7 +459,7 @@ RE.views.analytics = async () => {
         <div class="sub">Twelve months of tenant data, an explainable trend × seasonality model, and a 95% interval you can defend in a board meeting.</div></div>
       <div class="actions">
         ${['leads', 'site_visits', 'bookings', 'revenue'].map((m) => `<button class="chip ${m === metric ? 'brand' : ''}" data-act="set-metric" data-metric="${m}">${esc(m.replace('_', ' '))}</button>`).join('')}
-        <select class="input" style="width:120px" data-act="set-horizon">
+        <select class="input" style="width:120px" data-act="set-horizon" aria-label="How many months ahead">
           ${[2, 3, 4, 6].map((h) => `<option value="${h}" ${h === horizon ? 'selected' : ''}>${h} months</option>`).join('')}
         </select>
       </div>
@@ -475,7 +475,7 @@ RE.views.analytics = async () => {
     ${costDrivers ? `
     <div class="card" style="margin-bottom:14px">
       <div class="card-head">
-        <h2>Five Weekly Cost Drivers &amp; Unit Economics (docs/09 §4)</h2>
+        <h2>Weekly costs</h2>
         <span class="chip ${costDrivers.unit_economics.meets_60pct_gate ? 'green' : 'amber'} xs">Gross margin ${esc(costDrivers.unit_economics.gross_margin_pct)}%</span>
         <span class="chip grey xs">COGS ₹${fmtNum(costDrivers.unit_economics.total_cogs_inr)} · Plan ${esc(costDrivers.plan)}</span>
         ${subInfo ? `<button class="right btn sm primary" data-act="generate-saas-invoice">Issue ${esc(subInfo.subscription.period_label)} GST Invoice</button>` : ''}
@@ -516,7 +516,7 @@ RE.views.analytics = async () => {
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>Funnel</h2></div>
+        <div class="card-head"><h2>Lead steps</h2></div>
         <div class="card-body">
           ${s.funnel.map((f, i, arr) => barRow(f.stage, f.count, arr[0].count, ['#4f46e5','#6366f1','#818cf8','#22d3ee','#10b981','#059669'][i])).join('')}
           <div class="divider"></div>
@@ -527,7 +527,7 @@ RE.views.analytics = async () => {
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>Source performance</h2></div>
+      <div class="card-head"><h2>Where leads come from</h2></div>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>Source</th><th>Leads</th><th>CPL</th><th>Conversion</th><th>CAC</th><th>Verdict</th></tr></thead>
         <tbody>${s.sources.map((x) => {
@@ -582,11 +582,11 @@ function marketingWebsiteSelector(funnels) {
   const chosen = published.find(f => f.slug === RE.state.websiteFunnel) || published[0];
   const href = choice === 'nagpur' ? '/website/' + (chosen ? '?funnel=' + encodeURIComponent(chosen.slug) : '') : '/site';
   return `<section class="card card-pad" style="margin-bottom:20px" aria-label="Landing page design selection">
-    <div class="row wrap"><div><h2>Landing page &amp; sales funnel design</h2><p class="muted small" style="margin-top:6px">Choose the existing lightweight website or your imported Realtor Estates Nagpur website. This does not replace the default public site.</p></div></div>
+    <div class="row wrap"><div><h2>Choose your website</h2><p class="muted small" style="margin-top:6px">Pick which website buyers see. Your main site stays as it is.</p></div></div>
     <div class="grid g-2" style="margin-top:16px"><div class="field"><label for="website-design">Website option</label><select class="input" id="website-design"><option value="standard" ${choice === 'standard' ? 'selected' : ''}>Standard · fast server-rendered site</option><option value="nagpur" ${choice === 'nagpur' ? 'selected' : ''}>Realtor Estates Nagpur · imported 3D website</option></select></div>
     <div class="field"><label for="website-funnel">Enquiry destination · published CRM funnel</label><select class="input" id="website-funnel" ${published.length ? '' : 'disabled'}>${published.length ? published.map(f => `<option value="${esc(f.slug)}" ${f.slug === chosen?.slug ? 'selected' : ''}>${esc(f.name)}</option>`).join('') : '<option>No published funnel · preview only</option>'}</select></div></div>
     <div class="row wrap"><a class="btn primary" href="${esc(href)}" target="_blank" rel="noopener">${icon('externalLink')}Open selected website</a><a class="btn" href="https://github.com/Sushil-B2/Realtor-Estates" target="_blank" rel="noopener">Website source</a><span class="muted xs">${chosen ? 'Enquiries use the selected published funnel, consent checks and encrypted CRM storage.' : 'Publish a funnel to enable enquiry capture.'}</span></div>
-    <p class="muted xs" style="margin-top:12px">Imported project inventory, pricing and legal claims need owner review before promotion. Map integrations require separately configured, domain-restricted public browser keys. No keys were imported.</p>
+    <p class="muted xs" style="margin-top:12px">Check imported prices and legal claims before you publish. Maps need their own key. No keys were copied.</p>
   </section>`;
 }
 document.addEventListener('change', event => {

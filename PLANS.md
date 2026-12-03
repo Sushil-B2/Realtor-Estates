@@ -14,7 +14,7 @@ Status legend: ✅ done · 🟡 in progress · ⬜ not started · 🔒 blocked
 | Demo build (PWA + API + agents + guardrails + learning gate) | ✅ running |
 | Real-estate vertical (`docs/18` P0 → P2 + `docs/46`) | ✅ site visits, matching, stage gates, commission, portal ingestion + SLA, channel-partner portal, unit inventory, five-category taxonomy, `7/12` & NA revenue vault, statutory cost sheet, IGR `e-Registration`/`iSarita` SRO + `Index-II`, Bank APF + Loan/CLP, `E-Ferfar` mutation & marketing trust pack |
 | Verification | Pytest and supporting checks are available; see the latest test report for results and skips. |
-| Documentation set | ✅ 51 documents in `docs/` (+ README, this file, changelog, history log) — counts checked by `scripts/doc_facts.py` |
+| Documentation set | ✅ 52 documents in `docs/` (+ README, this file, changelog, history log) — counts checked by `scripts/doc_facts.py` |
 | Secrets management | ✅ `.env` (0600, git-ignored) + HTTPS Vault/Doppler/Infisical runtime puller (`docs/38`) → HKDF root → 5 subkeys · fail-closed boot · scanner · rotation |
 | Database | ✅ Postgres/Neon, migrations 001–008, RLS on the real branch, append-only audit chain, 7.35 s branch-restore RTO proved (`docs/36`), scale-to-zero anonymous `/healthz` + batched inbox reads (`docs/37`) |
 | Object storage + Functions | ✅ photo pipeline, compliance sweep, payments webhook **deployed on Neon Cloud (`ap-southeast-1`) and proved live** (`12/12`, `docs/36`, §9 G3 closed) + SigV4 `put_object`/`head_object`/`delete_object` export & call-recording upload path proved live (`13/13`, `docs/37`) |

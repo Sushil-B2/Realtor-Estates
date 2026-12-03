@@ -7,20 +7,22 @@
      agent can re-open a brochure page with no signal.
    - Offline: JSON error for API calls, cached shell for navigation. */
 
-const VERSION = 're-v1.40.1-lead-filter';
+const VERSION = 're-v1.41.0-simple-ui';
 const SHELL = `${VERSION}-shell`;
 const PUBLIC = `${VERSION}-public`;
 
+// Same `?v=` as web/index.html, so a new release never mixes old and new files.
+const ASSET_V = '1.41.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css',
-  '/js/core.js',
-  '/js/views-ops.js',
-  '/js/views-ai.js',
-  '/js/views-growth.js',
-  '/js/views-platform.js',
-  '/js/views-workspaces.js',
+  `/styles.css?v=${ASSET_V}`,
+  `/js/core.js?v=${ASSET_V}`,
+  `/js/views-ops.js?v=${ASSET_V}`,
+  `/js/views-ai.js?v=${ASSET_V}`,
+  `/js/views-growth.js?v=${ASSET_V}`,
+  `/js/views-platform.js?v=${ASSET_V}`,
+  `/js/views-workspaces.js?v=${ASSET_V}`,
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',

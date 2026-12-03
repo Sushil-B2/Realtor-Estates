@@ -9,41 +9,172 @@ function workspaceTable(headers, rows) {
   return `<div class="card" style="overflow:auto"><table class="data resp-cards"><thead><tr>${headers.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.join('') : `<tr><td colspan="${headers.length}"><div class="empty">No records to show.</div></td></tr>`}</tbody></table></div>`;
 }
 RE.views.overview = RE.views.dashboard;
+
+/* ---------------------- Today · My day (docs/52) ---------------------- */
+/* One list, most urgent first: reply now, missed calls, new leads, visits,
+   hot leads, waiting deals, to-dos. Every row opens the person or deal. */
+const TODAY_DONE_VISITS = ['cancelled', 'completed', 'no_show'];
+
+function greetingWord(d = new Date()) {
+  const h = d.getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+function sameLocalDay(ts, ref = new Date()) {
+  if (!ts) return false;
+  const d = new Date(Number(ts) * 1000);
+  return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+}
+
+function waitedFor(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 86400) return `${Math.round(s / 3600)} h`;
+  const days = Math.round(s / 86400);
+  return `${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+function tqRow({ openAct, openId, name, why, btn, btnAct, btnId, primary }) {
+  const main = `<span class="tq-name">${esc(name)}</span><span class="tq-why">${esc(why)}</span>`;
+  return `<div class="tq-row">
+    ${openAct ? `<button type="button" class="tq-open" data-act="${openAct}" data-id="${esc(openId)}">${main}</button>` : `<div class="tq-open static">${main}</div>`}
+    ${btn ? `<button type="button" class="btn sm ${primary ? 'primary' : ''}" data-act="${btnAct}" data-id="${esc(btnId)}">${esc(btn)}</button>` : ''}
+  </div>`;
+}
+
+function tqSection({ id, tone, title, count, rows, empty, more }) {
+  return `<section class="tq-sec" id="${id}" tabindex="-1" aria-labelledby="${id}-h">
+    <div class="tq-head"><span class="tdot ${tone}" aria-hidden="true"></span><h2 id="${id}-h">${esc(title)}</h2>
+      <span class="tq-count">${fmtNum(count)}</span>
+      ${more ? `<a class="tq-more" href="#/${more}" data-nav>See all</a>` : ''}</div>
+    ${rows.length ? `<div class="tq-list">${rows.join('')}</div>` : `<p class="tq-empty">${esc(empty)}</p>`}
+  </section>`;
+}
+
 RE.views.dashboard = async () => {
-  const b = await api('/api/v1/bootstrap');
+  const b = await api('/api/v1/bootstrap?include=today');
   applyBootstrapState(b);
-  const queues = [
-    ['Speed-to-lead', b.sla?.overdue || 0, 'sla', 'clock', 'Unanswered enquiries needing attention'],
-    ['Approval queue', b.pending_approvals || 0, 'learning', 'shieldCheck', 'Human decisions before AI changes go live'],
-    ['Upcoming visits', (b.site_visits || []).filter(v => Number(v.scheduled_at) >= Date.now()/1000 && !['cancelled','completed','no_show'].includes(v.status)).length, 'visits', 'calendar', 'Coordinate the next property walkthrough'],
-    ['Expiring holds', (b.units_summary?.expiring_holds || []).length, 'units', 'building', 'Review inventory before holds expire'],
+  const now = Date.now() / 1000;
+  const tq = b.today || { hot_leads: [], waiting_deals: [], missed_calls: [], hot_count: 0, waiting_count: 0, missed_count: 0 };
+  const sla = b.sla || {};
+  const urgent = sla.urgent || [];
+  const isLate = (u) => ['breached', 'overdue'].includes(u.sla && u.sla.status);
+  const late = urgent.filter(isLate);
+  const fresh = urgent.filter((u) => !isLate(u));
+  const lateTotal = Math.max(sla.overdue || 0, late.length);
+  const freshTotal = Math.max(sla.due_soon || 0, fresh.length);
+  const listed = new Set(urgent.map((u) => u.id));
+  const hot = (tq.hot_leads || []).filter((h) => !listed.has(h.id)).slice(0, 5);
+  const openTasks = (b.tasks || []).filter((t) => !t.done);
+  const lateTasks = openTasks.filter((t) => t.due_at && Number(t.due_at) < now);
+  const laterTasks = openTasks.filter((t) => !(t.due_at && Number(t.due_at) < now));
+  const visits = (b.site_visits || []).filter((v) => !TODAY_DONE_VISITS.includes(v.status));
+  const visitsToday = visits.filter((v) => sameLocalDay(v.scheduled_at));
+  const visitsShown = visitsToday.length ? visitsToday : visits.filter((v) => Number(v.scheduled_at) >= now).slice(0, 3);
+  const firstName = (((RE.state.me || {}).user || {}).name || '').split(' ')[0];
+  const where = (...parts) => parts.filter(Boolean).join(' · ');
+
+  const sections = [
+    tqSection({
+      id: 'tq-reply', tone: 'red', title: 'Reply now', count: lateTotal + lateTasks.length, more: 'sla',
+      empty: 'Nobody is waiting too long. Nice work.',
+      rows: [
+        ...late.slice(0, 5).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
+          why: where(`Waiting ${waitedFor(u.sla.overdue_sec)} too long`, u.source, u.city),
+          btn: 'Reply now', btnAct: 'open-lead', btnId: u.id, primary: true })),
+        ...lateTasks.slice(0, 3).map((t) => tqRow({ openAct: t.contact_id ? 'open-lead' : '', openId: t.contact_id || '',
+          name: t.title, why: `To-do was due ${timeAgo(t.due_at)}`, btn: 'Done', btnAct: 'complete-task', btnId: t.id })),
+      ],
+    }),
+    (tq.missed_calls || []).length ? tqSection({
+      id: 'tq-missed', tone: 'red', title: 'Missed calls', count: tq.missed_count || 0,
+      empty: '',
+      rows: tq.missed_calls.slice(0, 5).map((m) => tqRow({ openAct: 'open-lead', openId: m.contact_id, name: m.contact_name,
+        why: `Called ${timeAgo(m.at)} · nobody answered`, btn: 'Open', btnAct: 'open-lead', btnId: m.contact_id })),
+    }) : '',
+    tqSection({
+      id: 'tq-new', tone: 'blue', title: 'New leads', count: freshTotal, more: 'sla',
+      empty: 'No new leads right now.',
+      rows: fresh.slice(0, 5).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
+        why: where(`Reply within ${waitedFor(u.sla && u.sla.remaining_sec)}`, u.source, u.city),
+        btn: 'Reply', btnAct: 'open-lead', btnId: u.id })),
+    }),
+    tqSection({
+      id: 'tq-visits', tone: 'blue', title: visitsToday.length || !visitsShown.length ? 'Site visits today' : 'Next site visits',
+      count: visitsToday.length, more: 'visits',
+      empty: 'No site visits booked.',
+      rows: visitsShown.map((v) => tqRow({ openAct: v.contact_id ? 'open-lead' : '', openId: v.contact_id || '', name: v.contact_name || 'Buyer',
+        why: where(visitsToday.length ? fmtTime(v.scheduled_at) : `${fmtDate(v.scheduled_at, { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtTime(v.scheduled_at)}`, v.property_title),
+        btn: v.contact_id ? 'Open' : '', btnAct: 'open-lead', btnId: v.contact_id || '' })),
+    }),
+    tqSection({
+      id: 'tq-hot', tone: 'green', title: 'Hot leads', count: tq.hot_count || 0, more: 'leads',
+      empty: 'No hot leads yet.',
+      rows: hot.map((h) => tqRow({ openAct: 'open-lead', openId: h.id, name: h.name,
+        why: where(`Score ${h.score}`, h.requirement || h.city, STAGE_LABEL[h.stage] || h.stage),
+        btn: 'Open', btnAct: 'open-lead', btnId: h.id })),
+    }),
+    tqSection({
+      id: 'tq-wait', tone: 'amber', title: 'Deals waiting for you', count: tq.waiting_count || 0, more: 'pipeline',
+      empty: 'Every deal has news from the last two days.',
+      rows: (tq.waiting_deals || []).slice(0, 5).map((d) => tqRow({ openAct: 'open-deal', openId: d.id, name: d.contact_name || d.title,
+        why: where(`Quiet for ${waitedFor(d.idle_sec)}`, STAGE_LABEL[d.stage] || d.stage, d.value ? fmtMoney(d.value) : ''),
+        btn: 'Follow up', btnAct: 'open-deal', btnId: d.id })),
+    }),
+    tqSection({
+      id: 'tq-todo', tone: 'grey', title: 'To-do', count: laterTasks.length,
+      empty: 'No to-dos. Add one with the New button.',
+      rows: laterTasks.slice(0, 5).map((t) => tqRow({ openAct: t.contact_id ? 'open-lead' : '', openId: t.contact_id || '',
+        name: t.title, why: t.due_at ? `Due ${fmtDate(t.due_at, { weekday: 'short', day: 'numeric', month: 'short' })}` : 'No date',
+        btn: 'Done', btnAct: 'complete-task', btnId: t.id })),
+    }),
   ];
-  const tasks = (b.tasks || []).filter(t => !t.done).slice(0, 8);
-  return workspacePage('Your action desk', 'Start with the next decision. Reporting lives in Executive Overview.',
-    `<div class="grid g-4">${queues.map(([label,count,target,ico,desc]) => `<a class="card card-pad" href="#/${target}" data-nav>${icon(ico)}<h2 style="margin-top:12px">${label}</h2><div class="num" style="font-size:30px;margin:8px 0">${fmtNum(count)}</div><p class="muted small">${desc}</p></a>`).join('')}</div>
-    <div style="margin-top:20px"><h2 style="margin-bottom:12px">Tasks to move forward</h2>${workspaceTable(['Task', 'Due', 'Status'], tasks.map(t => `<tr><td>${esc(t.title || t.name)}</td><td>${fmtDate(t.due_at)}</td><td><span class="chip blue">Open</span></td></tr>`))}</div>`,
-    '<button class="btn primary" data-act="new-lead">New lead</button>');
+
+  const toReply = lateTotal + freshTotal;
+  const nothing = !toReply && !lateTasks.length && !visitsToday.length && !(tq.hot_count) && !(tq.waiting_count) && !(tq.missed_count) && !laterTasks.length;
+  const chip = (target, tone, n, text) => `<button type="button" class="tq-chip" data-act="scroll-to" data-target="${target}"><span class="tdot ${tone}" aria-hidden="true"></span><b>${fmtNum(n)}</b> ${esc(text)}</button>`;
+  return {
+    title: 'Today',
+    crumb: '',
+    html: `
+    <div class="page-head"><div><h1>Today</h1></div>
+      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div></div>
+    <div class="tq">
+      <section class="tq-hello" aria-label="Summary">
+        <h2>${esc(greetingWord())}${firstName ? `, ${esc(firstName)}` : ''}</h2>
+        <p class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+        ${nothing ? '<p class="tq-allclear">All clear. Nothing needs you right now.</p>' : `<div class="tq-chips">
+          ${chip('tq-reply', 'red', toReply, toReply === 1 ? 'to reply' : 'to reply')}
+          ${chip('tq-visits', 'blue', visitsToday.length, visitsToday.length === 1 ? 'visit today' : 'visits today')}
+          ${chip('tq-hot', 'green', tq.hot_count || 0, (tq.hot_count || 0) === 1 ? 'hot lead' : 'hot leads')}
+          ${chip('tq-wait', 'amber', tq.waiting_count || 0, (tq.waiting_count || 0) === 1 ? 'deal waiting' : 'deals waiting')}
+        </div>`}
+      </section>
+      ${sections.join('')}
+      ${(tq.missed_calls || []).length ? '' : '<p class="tq-foot">No missed calls. They show here once a phone line is connected in Settings, or when someone logs a call.</p>'}
+    </div>`,
+  };
 };
 RE.views.sla = async () => {
   const b = await api('/api/v1/leads/sla');
   const rows = [...(b.breached || []), ...(b.open || [])];
-  return workspacePage('Speed-to-lead SLA', 'Unanswered enquiries ordered by response urgency. A logged reply must reflect an actual contact.',
-    workspaceTable(['Buyer', 'Source', 'Status', 'Action'], rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.source)}</td><td>${stageChip(r.status)}</td><td><button class="btn sm" data-act="sla-reply" data-id="${esc(r.contact_id)}">Log first reply</button></td></tr>`)));
+  return workspacePage('Need a reply', '',
+    workspaceTable(['Buyer', 'Came from', 'Status', ''], rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.source)}</td><td>${stageChip(r.status)}</td><td><button class="btn sm" data-act="sla-reply" data-id="${esc(r.contact_id)}">I replied</button></td></tr>`)));
 };
 RE.actions['sla-reply'] = async el => {
-  if (!confirm('Confirm that you have actually replied to this buyer?')) return;
+  if (!confirm('Did you really reply to this buyer? This marks them as answered.')) return;
   await api('/api/v1/leads/' + encodeURIComponent(el.dataset.id) + '/respond', { method: 'POST', body: {channel:'call'} });
-  await route({ force: true });
+  await refreshView();
 };
 RE.views.visits = async () => {
   const b = await api('/api/v1/site-visits?limit=80');
-  return workspacePage('Site visits', 'Schedule, attendance and follow-through in one place.',
-    workspaceTable(['Buyer / property', 'Scheduled', 'Status', 'Next action'], (b.visits || []).map(v => `<tr><td>${esc(v.contact_name || v.contact_id)}<div class="muted xs">${esc(v.property_title || v.property_id)}</div></td><td>${fmtDate(v.scheduled_at)} ${fmtTime(v.scheduled_at)}</td><td>${stageChip(v.status)}</td><td>${(v.allowed_next || []).map(next => `<button class="btn sm" data-act="visit-status" data-id="${esc(v.id)}" data-status="${esc(next)}">${esc(next)}</button>`).join(' ')}</td></tr>`)),
-    '<button class="btn primary" data-act="schedule-visit">Schedule visit</button>');
+  return workspacePage('Site visits', '',
+    workspaceTable(['Buyer and property', 'When', 'Status', 'Do next'], (b.visits || []).map(v => `<tr><td>${esc(v.contact_name || v.contact_id)}<div class="muted xs">${esc(v.property_title || v.property_id)}</div></td><td>${fmtDate(v.scheduled_at)} ${fmtTime(v.scheduled_at)}</td><td>${stageChip(v.status)}</td><td>${(v.allowed_next || []).map(next => `<button class="btn sm" data-act="visit-status" data-id="${esc(v.id)}" data-status="${esc(next)}">${esc(next)}</button>`).join(' ')}</td></tr>`)),
+    '<button class="btn primary" data-act="schedule-visit">Book a visit</button>');
 };
 RE.views.properties = async () => {
   const b = await api('/api/v1/properties');
-  return workspacePage('Listings catalogue', 'Real inventory only — no stock images or synthetic availability.',
+  return workspacePage('Listings', '',
     `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet.</div>'}</div>`);
 };
 RE.views.units = async params => {
@@ -52,7 +183,7 @@ RE.views.units = async params => {
   const pid = params?.id || properties[0]?.id;
   const data = pid ? await api('/api/v1/properties/' + encodeURIComponent(pid) + '/units') : { units: [] };
   RE.state.unitRows = data.units || [];
-  return workspacePage('Plot & unit matrix', 'Status is labelled as well as colour-coded. Holds and bookings are validated on the server.',
+  return workspacePage('Plots & flats', '',
     `<div class="row wrap" style="margin-bottom:16px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
     <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no units.</div>'}</div>`);
 };
@@ -69,23 +200,27 @@ RE.actions['form:unit-transaction'] = async payload => {
   const op = payload.op;
   if (!['block','book','release'].includes(op)) return;
   await api('/api/v1/units/' + encodeURIComponent(payload.unit_id) + '/' + op, { method: 'POST', body: op === 'release' ? {} : { deal_id: payload.deal_id, hours: 48 } });
-  closeModal(); toast('Inventory updated', 'ok'); await route({ force: true });
+  closeModal(); toast('Saved', 'ok'); await refreshView();
 };
-RE.views.vault = async () => workspacePage('7/12 & RERA vault', 'Review title, land revenue and statutory checks before moving a transaction forward.',
+RE.views.vault = async () => workspacePage('Land papers', '',
   '<div class="grid g-2"><article class="card card-pad"><h2>Revenue & title verification</h2><p class="muted small" style="margin:12px 0">7/12, NA clearance and title documentation tools.</p><button class="btn primary" data-act="govt-revenue-vault-modal">Open verification workspace</button></article><article class="card card-pad"><h2>Agreement readiness</h2><p class="muted small" style="margin:12px 0">Inspect deal-specific registration and handover requirements.</p><a class="btn" href="#/closing" data-nav>Open closing desk</a></article></div>');
 RE.views.closing = async () => {
   const p = await api('/api/v1/pipeline');
   RE.state.pipeline = p;
   const deals = Object.entries(p.columns || {}).flatMap(([stage, rows]) => rows.map(d => ({...d, stage})));
-  return workspacePage('Closing & e-Reg desk', 'Statutory estimates and registration evidence remain subject to verification.',
+  return workspacePage('Paperwork', '',
     workspaceTable(['Deal', 'Stage', 'Consideration', 'Next action'], deals.map(d => `<tr><td><button class="btn ghost sm" data-act="open-deal" data-id="${esc(d.id)}">${esc(d.title)}</button></td><td>${stageChip(d.stage)}</td><td class="num">${fmtMoney(d.value, false)}</td><td><button class="btn sm" data-act="govt-cost-sheet-modal" data-value="${esc(d.value)}">Cost sheet</button> <button class="btn sm" data-act="deal-govt-desk" data-id="${esc(d.id)}" data-value="${esc(d.value)}">e-Reg desk</button></td></tr>`)));
 };
 RE.actions['set-stage'] = async el => {
-  await api('/api/v1/deals/' + encodeURIComponent(el.dataset.id), {method:'PATCH', body:{stage:el.dataset.stage}});
+  const kind = el.dataset.kind === 'contact' ? 'contacts' : 'deals';
+  try {
+    await api(`/api/v1/${kind}/` + encodeURIComponent(el.dataset.id), {method:'PATCH', body:{stage:el.dataset.stage}});
+    toast(`Moved to ${STAGE_LABEL[el.dataset.stage] || el.dataset.stage}`, 'ok');
+  } catch (_) { /* the server said no; api() already showed why */ }
   RE.state.pipeline = null;
-  closeDrawer(); await route({ force:true });
+  closeModal(); closeDrawer(); await refreshView();
 };
-RE.views.ailab = async () => workspacePage('Voice & AI sandbox', 'Advanced tools are opt-in. Simulations do not imply a live provider is configured.',
+RE.views.ailab = async () => workspacePage('AI test lab', '',
   `<div class="grid g-3">${[
     ['Voice simulation','phone','voice-test-quick','Test a Marathi-language AI call.'],
     ['Inbound receptionist','inbox','inbound-receptionist','Inspect inbound call handling.'],
@@ -97,18 +232,22 @@ RE.views.ailab = async () => workspacePage('Voice & AI sandbox', 'Advanced tools
   ].map(([title,ico,act,desc]) => `<article class="card card-pad">${icon(ico)}<h2 style="margin-top:12px">${title}</h2><p class="muted small" style="margin:12px 0">${desc}</p><button class="btn" data-act="${act}">Open tool</button></article>`).join('')}</div>`);
 
 /* Keep visit planning inside the persistent shell. All transitions remain server gated. */
-RE.actions['schedule-visit'] = async () => {
+RE.actions['schedule-visit'] = async (el) => {
+  const pre = (el && el.dataset && el.dataset.contact) || '';
   const [contacts, listings] = await Promise.all([
     api('/api/v1/contacts?limit=200'), api('/api/v1/properties'),
   ]);
-  modal({title:'Schedule a site visit', body:`<form data-form="schedule-visit">
-    <div class="field"><label for="visit-buyer">Buyer</label><select class="input" id="visit-buyer" name="contact_id" required>${(contacts.contacts || []).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
+  const people = contacts.contacts || [];
+  const cur = RE.state.currentLead;
+  if (pre && !people.some(c => c.id === pre) && cur && cur.id === pre) people.unshift({ id: cur.id, name: cur.name });
+  closeDrawer();
+  modal({title:'Book a site visit', body:`<form data-form="schedule-visit">
+    <div class="field"><label for="visit-buyer">Buyer</label><select class="input" id="visit-buyer" name="contact_id" required>${people.map(c => `<option value="${esc(c.id)}" ${c.id === pre ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="visit-listing">Property</label><select class="input" id="visit-listing" name="property_id" required>${(listings.properties || listings.items || []).map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></div>
-    <div class="field"><label for="visit-at">Visit date &amp; time (your device timezone)</label><input class="input" type="datetime-local" id="visit-at" name="scheduled_at" required></div>
-    <div class="field"><label for="visit-duration">Duration in minutes</label><input class="input" type="number" id="visit-duration" name="duration_min" min="15" max="240" value="45" required></div>
-    <div class="field"><label for="visit-pickup">Pickup instructions (optional)</label><input class="input" id="visit-pickup" name="pickup" maxlength="300"></div>
-    <p class="muted small">Calendar conflicts and permissions are checked on save.</p>
-    <button class="btn primary" type="submit">Schedule visit</button></form>`});
+    <div class="field"><label for="visit-at">Date and time</label><input class="input" type="datetime-local" id="visit-at" name="scheduled_at" required></div>
+    <div class="field"><label for="visit-duration">How long (minutes)</label><input class="input" type="number" id="visit-duration" name="duration_min" min="15" max="240" value="45" required></div>
+    <div class="field"><label for="visit-pickup">Pickup note (optional)</label><input class="input" id="visit-pickup" name="pickup" maxlength="300"></div>
+    <button class="btn primary block" type="submit">Book the visit</button></form>`});
 };
 RE.actions['form:schedule-visit'] = async (payload, form) => {
   const when = new Date(payload.scheduled_at).getTime();
@@ -120,14 +259,14 @@ RE.actions['form:schedule-visit'] = async (payload, form) => {
       contact_id:payload.contact_id, property_id:payload.property_id,
       scheduled_at:Math.floor(when/1000), duration_min:Number(payload.duration_min), pickup:payload.pickup,
     }});
-    closeModal(); toast('Visit scheduled', 'ok'); await route({force:true});
+    closeModal(); toast('Visit booked', 'ok'); await refreshView();
   } catch (_) { button.disabled = false; }
 };
 RE.actions['visit-status'] = async el => {
-  if (!confirm('Change this visit to ' + el.dataset.status + '?')) return;
+  if (!confirm('Mark this visit as ' + (STAGE_LABEL[el.dataset.status] || el.dataset.status).toLowerCase() + '?')) return;
   try {
     await api('/api/v1/site-visits/' + encodeURIComponent(el.dataset.id), {method:'PATCH', body:{status:el.dataset.status}});
-    toast('Visit updated', 'ok'); await route({force:true});
+    toast('Visit updated', 'ok'); await refreshView();
   } catch (_) {}
 };
 
@@ -138,7 +277,7 @@ RE.views.partners = async () => {
   const pay = ['owner','admin'].includes(role);
   const claims = r.registrations || [];
   const payouts = x.payouts || [];
-  return workspacePage('Channel partners', 'Protected buyer registrations and audited payout reconciliation, without leaving your workspace.',
+  return workspacePage('Partners', '',
     workspaceTable(['Partner','Commission','Registrations','Protection'], (p.partners || []).map(v => `<tr><td>${esc(v.firm || v.name)}</td><td class="num">${esc(v.commission_pct)}%</td><td>${esc(v.approved || 0)} approved</td><td>${esc(v.protection_days)} days</td></tr>`)) +
     `<h2 style="margin:20px 0 12px">Registration claims</h2>` + workspaceTable(['Buyer','Partner','State','Decision'],claims.map(v => `<tr><td>${esc(v.contact_name || v.contact_id)}</td><td>${esc(v.cp_name)}</td><td>${stageChip(v.state)}</td><td>${v.state === 'pending' && decide ? `<button class="btn sm" data-act="partner-claim" data-id="${esc(v.id)}" data-decision="approve">Approve</button> <button class="btn sm" data-act="partner-claim" data-id="${esc(v.id)}" data-decision="reject">Reject</button>` : '—'}</td></tr>`)) +
     `<h2 style="margin:20px 0 12px">Payout ledger</h2>` + workspaceTable(['Partner / deal','Amount','Status','Action'],payouts.map(v => `<tr><td>${esc(v.partner)}<div class="muted xs">${esc(v.title || v.deal_id)}</div></td><td class="num">${fmtMoney(v.amount,false)}</td><td>${stageChip(v.status)}</td><td>${v.status === 'pending' && pay ? `<button class="btn sm" data-act="partner-pay" data-id="${esc(v.deal_id)}">Reconcile payment</button>` : '—'}</td></tr>`)));

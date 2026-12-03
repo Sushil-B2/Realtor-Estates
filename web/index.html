@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Realtor Estates — Real Estate CRM &amp; Revenue OS</title>
-<meta name="description" content="Adaptive real-estate CRM, plot &amp; unit inventory, WhatsApp &amp; voice AI inbox, statutory cost sheets, and RERA/DPDP compliance in one fast PWA.">
-<meta name="theme-color" content="#0b1120">
+<title>Realtor Estates — simple CRM for property sales</title>
+<meta name="description" content="A simple CRM for property sales: leads, chats, site visits, plots and paperwork in one place.">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Realtor Estates">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icons/icon-192.png">
-<link rel="stylesheet" href="/styles.css">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/styles.css?v=1.41.0">
 </head>
 <body>
 <div id="nav-progress" aria-hidden="true"></div>
@@ -26,42 +27,35 @@
         </div>
         <div class="brand-text">
           <div class="brand-name">Realtor Estates</div>
-          <div class="brand-sub">Revenue OS</div>
+          <div class="brand-sub">Simple CRM for property sales</div>
         </div>
       </div>
-      <h1>From first portal enquiry to registered sale deed.</h1>
-      <p>Manage buyers, speed-to-lead SLAs, site visits, live plot &amp; tower inventory, statutory cost sheets, channel partners, and human-governed AI agents in one calm daily workspace.</p>
-      <div class="hero-flow" aria-label="Deal sequence">
-        <span class="step">1. Enquiry</span><span class="arr">→</span>
-        <span class="step">2. Site Visit</span><span class="arr">→</span>
-        <span class="step">3. 48h Hold</span><span class="arr">→</span>
-        <span class="step">4. Cost Sheet</span><span class="arr">→</span>
-        <span class="step">5. Index-II</span>
-      </div>
-      <div class="hero-badges">
-        <span class="chip">MahaRERA + 7/12 Vault</span>
-        <span class="chip">WhatsApp &amp; Voice AI</span>
-        <span class="chip">DPDP Consent-First</span>
-        <span class="chip">Postgres RLS Isolated</span>
-      </div>
+      <h1>Sell more property, with less work.</h1>
+      <p>Leads, chats, site visits, plots and paperwork. All in one simple place.</p>
+      <ol class="hero-flow" aria-label="How a sale moves">
+        <li class="step">1. Get a lead</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">2. Show the property</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">3. Agree the price</li><li class="arr" aria-hidden="true">→</li>
+        <li class="step">4. Close the sale</li>
+      </ol>
       <div class="hero-stat">
-        <div><span>&lt; 90s</span><small>speed-to-lead SLA target</small></div>
-        <div><span>5</span><small>asset categories supported</small></div>
-        <div><span>100%</span><small>human-gated AI approvals</small></div>
+        <div><span>Reply fast</span><small>New leads go to the top of your day.</small></div>
+        <div><span>See what is free</span><small>Every plot and flat, live.</small></div>
+        <div><span>AI helps, you decide</span><small>Nothing is sent without a person saying yes.</small></div>
       </div>
     </div>
     <main class="auth-panel">
       <div class="auth-card">
-        <h2>Sign in to workspace</h2>
-        <p class="muted small">Enter your brokerage credentials or launch an instant role demo below.</p>
-        <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+        <h2>Sign in</h2>
+        <p class="muted">Use your work email and password.</p>
+        <div class="auth-tabs" role="tablist" aria-label="Sign in or sign up">
           <button type="button" class="active" data-act="auth-mode" data-mode="login">Sign in</button>
-          <button type="button" data-act="auth-mode" data-mode="signup">Create workspace</button>
+          <button type="button" data-act="auth-mode" data-mode="signup">New business</button>
         </div>
         <form data-form="login" autocomplete="on">
           <div class="field">
             <label for="email">Work email</label>
-            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="owner@realtorestates.app" placeholder="owner@yourcompany.in">
+            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="owner@realtorestates.app" placeholder="you@yourcompany.in">
           </div>
           <div class="field">
             <label for="pw">Password</label>
@@ -72,40 +66,40 @@
               </button>
             </div>
           </div>
-          <button class="btn primary" type="submit" style="width:100%;padding:10px 14px;font-size:13.5px">Sign in to workspace</button>
+          <button class="btn primary block" type="submit">Sign in</button>
         </form>
         <div class="demo-creds">
-          <div class="xs b" style="text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">1-Click Role Switcher (Demo Workspace)</div>
+          <div class="demo-title">Try the demo as</div>
           <div class="role-grid">
             <button type="button" class="role-btn" data-act="quick-login" data-email="owner@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Owner</strong><span>Full access &amp; PII</span>
+              <strong>Owner</strong><span>Sees everything</span>
             </button>
             <button type="button" class="role-btn" data-act="quick-login" data-email="manager@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Manager</strong><span>Sales &amp; approvals</span>
+              <strong>Manager</strong><span>Sales and approvals</span>
             </button>
             <button type="button" class="role-btn" data-act="quick-login" data-email="agent@realtorestates.app" data-pw="Demo@12345!">
-              <strong>Field Agent</strong><span>Masked PII</span>
+              <strong>Sales agent</strong><span>Phone numbers hidden</span>
             </button>
           </div>
-          <div class="row wrap" style="margin-top:10px;justify-content:space-between">
-            <a class="xs" href="/cp.html">Channel Partner Portal →</a>
-            <a class="xs" href="/site" target="_blank" rel="noopener">Public Buyer Site →</a>
+          <div class="row wrap" style="margin-top:12px;justify-content:space-between">
+            <a href="/cp.html">Partner sign-in →</a>
+            <a href="/site" target="_blank" rel="noopener">Public website →</a>
           </div>
         </div>
-        <p class="xs muted" style="margin-top:12px">Consent-gated outreach (DPDP Act 2023 &amp; TRAI). AI agents disclose themselves on every call.</p>
+        <p class="auth-note">We only contact buyers who said yes. AI helpers always say they are AI.</p>
       </div>
     </main>
   </div>
 </div>
-<noscript><p style="padding:20px">Realtor Estates needs JavaScript for the operator console. Public funnel pages and the marketing site work without it.</p></noscript>
+<noscript><p style="padding:20px">Please turn on JavaScript to use Realtor Estates. The public website works without it.</p></noscript>
 <div id="drawer-root"></div>
 <div id="toasts" role="status" aria-live="polite"></div>
-<div id="offline">Offline mode — showing cached workspace. Queued field updates sync automatically on reconnect.</div>
-<script src="/js/core.js" defer></script>
-<script src="/js/views-ops.js" defer></script>
-<script src="/js/views-ai.js" defer></script>
-<script src="/js/views-growth.js" defer></script>
-<script src="/js/views-platform.js" defer></script>
-<script src="/js/views-workspaces.js" defer></script>
+<div id="offline">You are offline. You can look around; changes will wait until you are back online.</div>
+<script src="/js/core.js?v=1.41.0" defer></script>
+<script src="/js/views-ops.js?v=1.41.0" defer></script>
+<script src="/js/views-ai.js?v=1.41.0" defer></script>
+<script src="/js/views-growth.js?v=1.41.0" defer></script>
+<script src="/js/views-platform.js?v=1.41.0" defer></script>
+<script src="/js/views-workspaces.js?v=1.41.0" defer></script>
 </body>
 </html>

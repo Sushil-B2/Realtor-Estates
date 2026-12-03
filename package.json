@@ -10,7 +10,7 @@
     "sharp": "0.35.5"
   },
   "name": "realtor-estates",
-  "version": "1.39.0",
+  "version": "1.41.0",
   "private": true,
   "description": "Realtor Estates \u2014 real-estate revenue OS. Python PWA; this package.json holds the Neon deploy policy, local Postgres stand-in and the verification entrypoints.",
   "type": "module",
