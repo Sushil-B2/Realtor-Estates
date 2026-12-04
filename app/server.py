@@ -349,7 +349,27 @@ class Handler(BaseHTTPRequestHandler):
             if auth.lower().startswith("bearer "):
                 token = auth[7:].strip()
         claims = sec.verify_session_token(token or "")
-        privileged = bool(claims and claims.get("role") in ("owner", "admin", "manager"))
+        privileged = False
+        if claims:
+            try:
+                # Health diagnostics are privileged too: honor database-backed
+                # demotions and session revocation before exposing infrastructure
+                # metadata, especially on stateless/serverless instances.
+                STORE.sync_routing()
+                uid, tid = str(claims.get("uid") or ""), str(claims.get("tid") or "")
+                user = next((u for u in STORE.db["users"]
+                             if u.get("id") == uid and u.get("tenant_id") == tid), None)
+                active_session = sess.active(STORE, str(claims.get("sid") or ""), tenant_id=tid)
+                current_role = str((user or {}).get("role") or "viewer")
+                claimed_role = str(claims.get("role") or "viewer")
+                effective_role = (current_role if api.ROLE_RANK.get(current_role, 0)
+                                  < api.ROLE_RANK.get(claimed_role, 0) else claimed_role)
+                privileged = bool(user and user.get("active", True) and active_session
+                                  and effective_role in ("owner", "admin", "manager"))
+            except Exception:
+                # Liveness remains available when auth or storage cannot be proved;
+                # detailed health data does not.
+                privileged = False
         # Anonymous liveness checks do not receive DB latency/version anyway
         # (SEN-007); skipping `ping()` here lets scaled-to-zero compute sleep.
         db = STORE.backend_status(probe=privileged)
@@ -669,6 +689,11 @@ footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-si
             token = auth[7:].strip()
         elif self.cookie_token():
             token = self.cookie_token()
+        try:
+            STORE.sync_routing()
+        except StorageUnavailable:
+            status, payload, extra = api._storage_unavailable()
+            return self._json(status, payload, extra)
         mode = neon.auth_mode()
         neon_resolved = None
         claims = sec.verify_session_token(token or "") if mode in ("local", "hybrid") else None
@@ -679,10 +704,6 @@ footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-si
         if not claims:
             return self._json(401, {"error": {"code": "UNAUTHENTICATED", "message": "SSE requires a session."}})
         tid = str(claims.get("tid") or "")
-        role = str(claims.get("role") or "")
-        if role == "channel_partner":
-            return self._json(403, {"error": {"code": "FORBIDDEN_SCOPE",
-                                              "message": "Partner accounts may only use the partner portal."}})
         sid = str(claims.get("sid") or "")
         if neon_resolved is None and (not sid or not sess.active(STORE, sid, tenant_id=tid)):
             return self._json(401, {"error": {"code": "SESSION_ENDED",
@@ -691,8 +712,16 @@ footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-si
             (u for u in STORE.db["users"] if u["id"] == claims.get("uid") and u["tenant_id"] == tid),
             None,
         )
-        if user is not None and not user.get("active", True):
-            return self._json(403, {"error": {"code": "ACCOUNT_DISABLED", "message": "Account deactivated."}})
+        if not user or not user.get("active", True):
+            return self._json(401, {"error": {"code": "SESSION_ENDED",
+                                              "message": "This session has ended. Sign in again."}})
+        claimed_role = str(claims.get("role") or "viewer")
+        current_role = str(user.get("role") or "viewer")
+        role = (current_role if api.ROLE_RANK.get(current_role, 0)
+                < api.ROLE_RANK.get(claimed_role, 0) else claimed_role)
+        if role == "channel_partner":
+            return self._json(403, {"error": {"code": "FORBIDDEN_SCOPE",
+                                              "message": "Partner accounts may only use the partner portal."}})
 
         def _qint(name: str, default: int, lo: int, hi: int) -> int:
             try:

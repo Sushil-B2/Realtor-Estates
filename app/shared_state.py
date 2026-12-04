@@ -30,10 +30,11 @@ extend a window), and every operation locks.
 
 The Redis protocol is implemented here rather than pulled in, because
 `docs/02`'s first rule is zero third-party runtime packages in the app tier. It is
-RESP2 over a plain socket with a strict parser and four commands, which is a
-smaller auditable surface than a client library and its dependency tree. It is
-**not** TLS: put it on a private network or a unix socket (`rediss://` is refused
-rather than silently downgraded).
+RESP2 with a strict parser and the small command set the app needs. `redis://` is
+plaintext and must be confined to a private network; `rediss://` uses Python's
+default certificate-verifying TLS context and hostname verification. Serverless
+production requires TLS Redis rather than silently accepting per-instance
+security state.
 
 Boot is fail-closed in production: if `RE_SHARED_STATE=redis` is configured and
 Redis does not answer, the process refuses to start rather than degrading to
@@ -44,13 +45,15 @@ console and on `/healthz`.
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
+import ssl
 import tempfile
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from . import config as cfg
 
@@ -82,7 +85,7 @@ class RedisError(Exception):
 
 
 class Redis:
-    """One connection, one lock, four commands. Small on purpose.
+    """One connection, one lock, a small RESP2 command set. Small on purpose.
 
     Every call is a complete round trip; there is no pipelining, no transactions
     and no Lua. The only multi-step operation (`rate`) is expressed as a single
@@ -95,16 +98,17 @@ class Redis:
 
     def __init__(self, url: str, timeout: float = TIMEOUT):
         parsed = urlparse(url)
-        if parsed.scheme not in ("redis", "unix"):
+        if parsed.scheme not in ("redis", "rediss", "unix"):
             raise SharedStateError(
                 "REDIS_SCHEME", f"RE_REDIS_URL scheme {parsed.scheme!r} is not supported — "
-                                "use redis:// or unix:// (rediss:// is refused rather than "
-                                "silently treated as plaintext)")
+                                "use redis://, rediss:// or unix://")
         self.unix = parsed.scheme == "unix"
+        self.tls = parsed.scheme == "rediss"
         self.path = parsed.path if self.unix else ""
         self.host = parsed.hostname or "127.0.0.1"
         self.port = int(parsed.port or 6379)
-        self.password = parsed.password or ""
+        self.username = unquote(parsed.username or "")
+        self.password = unquote(parsed.password or "")
         self.db = int((parsed.path or "/0").lstrip("/") or 0) if not self.unix else 0
         self.timeout = timeout
         self._sock: socket.socket | None = None
@@ -114,20 +118,41 @@ class Redis:
 
     # -- connection -------------------------------------------------------
     def _connect(self) -> None:
+        raw = None
         try:
             if self.unix:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 s.settimeout(self.timeout)
                 s.connect(self.path)
             else:
-                s = socket.create_connection((self.host, self.port), timeout=self.timeout)
-                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+                raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if self.tls:
+                    # Default trust store + hostname verification; never accept a
+                    # self-signed/host-mismatched cache endpoint silently.
+                    s = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
+                else:
+                    s = raw
+        except ssl.SSLError as exc:
+            if raw is not None:
+                raw.close()
+            raise SharedStateError("REDIS_TLS", "TLS validation/handshake with Redis failed") from None
         except OSError as exc:
-            raise SharedStateError("REDIS_UNREACHABLE",
-                                   f"cannot reach Redis at {'unix:' + self.path if self.unix else self.host + ':' + str(self.port)}: {exc}")
+            if raw is not None:
+                try:
+                    raw.close()
+                except OSError:
+                    pass
+            raise SharedStateError(
+                "REDIS_UNREACHABLE",
+                f"cannot reach Redis at {'unix:' + self.path if self.unix else self.host + ':' + str(self.port)}: {exc}",
+            ) from None
         self._sock = s
         if self.password:
-            self._send("AUTH", self.password)
+            if self.username:
+                self._send("AUTH", self.username, self.password)
+            else:
+                self._send("AUTH", self.password)
             self._read()
         if self.db:
             self._send("SELECT", str(self.db))
@@ -308,12 +333,13 @@ class Redis:
         try:
             raw = self.cmd("INFO", "server")
         except (RedisError, SharedStateError):
-            return {}
+            return {"tls": self.tls}
         out = {}
         for line in str(raw).splitlines():
             if ":" in line and not line.startswith("#"):
                 k, v = line.split(":", 1)
                 out[k.strip()] = v.strip()
+        out["tls"] = self.tls
         return out
 
 
@@ -367,14 +393,21 @@ class SharedFiles:
 
         def op():
             now = time.time()
-            doc = {"start": now, "count": 0}
-            try:
-                doc = json.loads(path.read_text())
-            except Exception:
-                pass
-            if now - float(doc.get("start", now)) >= window:      # window expired
+            loaded = _read_json_dict(path, "rate-limit")
+            if loaded is None:
                 doc = {"start": now, "count": 0}
-            doc["count"] = int(doc.get("count", 0)) + 1
+            else:
+                try:
+                    start = float(loaded["start"])
+                    count = int(loaded["count"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    raise SharedStateError("SHARED_STATE_CORRUPT", "shared rate-limit state is malformed") from None
+                if not math.isfinite(start) or count < 0:
+                    raise SharedStateError("SHARED_STATE_CORRUPT", "shared rate-limit state is malformed")
+                doc = {"start": start, "count": count}
+            if now - float(doc["start"]) >= window:      # window expired
+                doc = {"start": now, "count": 0}
+            doc["count"] = int(doc["count"]) + 1
             left = max(0.0, window - (now - float(doc["start"])))
             _atomic_write(path, json.dumps(doc).encode())
             return doc["count"], left
@@ -390,14 +423,21 @@ class SharedFiles:
 
         def op():
             now = time.time()
-            doc = {"v": 0, "exp": now + ttl}
-            try:
-                doc = json.loads(path.read_text())
-            except Exception:
-                pass
-            if float(doc.get("exp", 0)) <= now:          # expired counter restarts
+            loaded = _read_json_dict(path, "counter")
+            if loaded is None:
                 doc = {"v": 0, "exp": now + ttl}
-            doc["v"] = int(doc.get("v", 0)) + 1
+            else:
+                try:
+                    value = int(loaded["v"])
+                    expires = float(loaded["exp"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    raise SharedStateError("SHARED_STATE_CORRUPT", "shared counter state is malformed") from None
+                if not math.isfinite(expires) or value < 0:
+                    raise SharedStateError("SHARED_STATE_CORRUPT", "shared counter state is malformed")
+                doc = {"v": value, "exp": expires}
+            if float(doc["exp"]) <= now:          # expired counter restarts
+                doc = {"v": 0, "exp": now + ttl}
+            doc["v"] = int(doc["v"]) + 1
             _atomic_write(path, json.dumps(doc).encode())
             return doc["v"]
 
@@ -408,13 +448,18 @@ class SharedFiles:
         expires = time.time() + max(1.0, ttl)
 
         def op():
-            doc = {}
-            try:
-                doc = json.loads(path.read_text())
-            except Exception:
-                pass
+            loaded = _read_json_dict(path, "revocation")
+            if loaded == {}:
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is empty")
+            doc = loaded or {}
             now = time.time()
-            doc = {k: v for k, v in doc.items() if float(v) > now}     # expire on write
+            try:
+                expiry_values = {k: float(v) for k, v in doc.items()}
+            except (TypeError, ValueError, OverflowError):
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is malformed") from None
+            if any(not math.isfinite(v) for v in expiry_values.values()):
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is malformed")
+            doc = {k: v for k, v in expiry_values.items() if v > now}     # expire on write
             doc[jti] = expires
             if len(doc) > 20000:
                 doc = dict(sorted(doc.items(), key=lambda kv: kv[1])[-20000:])
@@ -430,13 +475,18 @@ class SharedFiles:
         expires = time.time() + max(1.0, ttl)
 
         def op():
-            doc = {}
-            try:
-                doc = json.loads(path.read_text())
-            except Exception:
-                pass
+            loaded = _read_json_dict(path, "single-use")
+            if loaded == {}:
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared single-use state is empty")
+            doc = loaded or {}
             now = time.time()
-            doc = {k: v for k, v in doc.items() if float(v) > now}
+            try:
+                expiry_values = {k: float(v) for k, v in doc.items()}
+            except (TypeError, ValueError, OverflowError):
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared single-use state is malformed") from None
+            if any(not math.isfinite(v) for v in expiry_values.values()):
+                raise SharedStateError("SHARED_STATE_CORRUPT", "shared single-use state is malformed")
+            doc = {k: v for k, v in expiry_values.items() if v > now}
             if key in doc:
                 _atomic_write(path, json.dumps(doc).encode())
                 return False
@@ -551,23 +601,57 @@ def _sha(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
-def _read_kv(path: Path) -> str | None:
+def _read_json_dict(path: Path, label: str) -> dict | None:
+    """Read a shared state map; absence is normal, damage is an error.
+
+    Security state must not turn a truncated/corrupt file into an empty map: doing
+    that would silently clear revocations, one-time claims, counters, or epochs.
+    Callers decide how an error is surfaced, but it is never mistaken for absence.
+    """
     try:
-        doc = json.loads(path.read_text())
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
     except Exception:
+        raise SharedStateError("SHARED_STATE_CORRUPT", f"shared {label} state is unreadable") from None
+    try:
+        doc = json.loads(raw)
+    except Exception:
+        raise SharedStateError("SHARED_STATE_CORRUPT", f"shared {label} state is malformed") from None
+    if not isinstance(doc, dict):
+        raise SharedStateError("SHARED_STATE_CORRUPT", f"shared {label} state is malformed")
+    return doc
+
+
+def _read_kv(path: Path) -> str | None:
+    doc = _read_json_dict(path, "key-value")
+    if doc is None:
         return None
-    if float(doc.get("exp", 0)) <= time.time():
+    try:
+        expires = float(doc["exp"])
+        value = doc["v"]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise SharedStateError("SHARED_STATE_CORRUPT", "shared key-value state is malformed") from None
+    if not math.isfinite(expires):
+        raise SharedStateError("SHARED_STATE_CORRUPT", "shared key-value state is malformed")
+    if expires <= time.time():
         return None
-    return str(doc.get("v", ""))
+    return str(value)
 
 
 def _lookup_revoked(path: Path, jti: str) -> bool:
-    try:
-        doc = json.loads(path.read_text())
-    except Exception:
+    doc = _read_json_dict(path, "revocation")
+    if doc == {}:
+        raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is empty")
+    if doc is None or jti not in doc:
         return False
-    exp = doc.get(jti)
-    return bool(exp and float(exp) > time.time())
+    try:
+        expires = float(doc[jti])
+    except (TypeError, ValueError, OverflowError):
+        raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is malformed") from None
+    if not math.isfinite(expires):
+        raise SharedStateError("SHARED_STATE_CORRUPT", "shared revocation state is malformed")
+    return expires > time.time()
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -745,8 +829,8 @@ def describe() -> dict:
         "claims": {
             "shared_between_instances": SHARED,
             "realtime_fanout": SHARED,
-            "survives_restart": NAME == "redis",
+            "survives_restart": NAME in ("redis", "file"),
             "one_host_only": NAME == "file",
-            "tls": False if NAME == "redis" else None,
+            "tls": getattr(ADAPTER, "tls", False if NAME == "redis" else None),
         },
     }

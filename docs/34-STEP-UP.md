@@ -89,6 +89,7 @@ Eight actions, and the target each one is bound to:
 | `kill_switch` | `POST /tenant/kill-switch` | `engage` **or** `release` |
 | `key_rewrap` | `POST /security/envelope/rewrap` | `root` |
 | `user_delete` | `PATCH /tenant/users/{id}` with `active: false` | the user id |
+| `user_activate` | `PATCH /tenant/users/{id}` with `active: true` on an inactive account | the user id |
 | `role_change` | `PATCH /tenant/users/{id}` with `role` | the user id |
 | `mfa_reset` | `PATCH /tenant/users/{id}` with `mfa_reset: true` | the user id |
 | `secret_write` | `POST /setup/neon-key` | `neon_api_key` |
@@ -240,7 +241,7 @@ not a claim worth making:
 1. no ticket → 423, and the refusal says which action and which route mints one
 2. a ticket performs the action — and is refused on the second use
 3. a ticket for `key_rewrap` is refused at the kill switch
-4. a ticket for one colleague cannot deactivate another
+4. a ticket for one colleague cannot deactivate or reactivate another
 5. a ticket minted in one session is refused in another
 6. the session token itself is not a ticket, and neither is junk
 7. five wrong passwords → 429, even for the right password afterwards, per session only

@@ -310,7 +310,13 @@ def verify_token(token: str) -> dict[str, Any] | None:
     if claims.get("exp", 0) < time.time():
         return None
     jti = claims.get("jti")
-    epoch = current_epoch(str(claims.get("uid", "")))
+    try:
+        epoch = current_epoch(str(claims.get("uid", "")))
+    except EpochStateUnavailable:
+        # A missing answer from the shared epoch store is not epoch zero: that
+        # would let old role claims live through an outage and become valid again
+        # as soon as the store recovered.
+        return None
     if int(claims.get("ep", 0)) < epoch:
         return None                 # a role change or a forced re-auth retired this
     if shared.SHARED:
@@ -350,23 +356,31 @@ _EPOCHS: dict[str, int] = {}
 EPOCH_TTL = 30 * 24 * 3600          # longer than any refresh token
 
 
+class EpochStateUnavailable(RuntimeError):
+    """The configured shared epoch could not be read or durably incremented."""
+
+
 def current_epoch(uid: str) -> int:
+    if not uid:
+        return 0
     if shared.SHARED:
         try:
             raw = shared.ADAPTER.get(f"epoch:{uid}")
             return int(raw or 0)
         except Exception as exc:
-            print(f"[security] epoch lookup failed ({exc}) — treating the user as epoch 0")
+            print(f"[security] shared epoch lookup failed ({exc.__class__.__name__}) — refusing the token")
+            raise EpochStateUnavailable("shared epoch state unavailable") from None
     return _EPOCHS.get(uid, 0)
 
 
 def bump_epoch(uid: str) -> int:
-    """Invalidate every token minted for `uid` before now. Returns the new epoch."""
+    """Invalidate every token minted for `uid`; shared-store failure is fatal."""
     if shared.SHARED:
         try:
             return int(shared.ADAPTER.incr(f"epoch:{uid}", EPOCH_TTL))
         except Exception as exc:
-            print(f"[security] shared epoch bump failed ({exc}) — local only")
+            print(f"[security] shared epoch bump failed ({exc.__class__.__name__}) — change refused")
+            raise EpochStateUnavailable("shared epoch state unavailable") from None
     _EPOCHS[uid] = _EPOCHS.get(uid, 0) + 1
     return _EPOCHS[uid]
 
@@ -466,6 +480,10 @@ SECURITY_HEADERS = {
 # --------------------------------------------------------------------------
 # 6. Rate limiting
 # --------------------------------------------------------------------------
+class SharedRateLimitUnavailable(RuntimeError):
+    """A production auth/MFA limit cannot be enforced without shared state."""
+
+
 class RateLimiter:
     """Per (bucket, identity) limits — one sliding window in memory, or a shared
     counter when a backend is configured (`docs/31`).
@@ -483,6 +501,8 @@ class RateLimiter:
     `RE_ENV=production`: an env var that switches off brute-force protection is
     exactly the kind of switch an attacker with config access would love.
     """
+
+    FAIL_CLOSED_BUCKETS = frozenset({"auth", "auth_account", "mfa", "mfa_account"})
 
     def __init__(self, limits: dict[str, tuple[int, int]]):
         # bucket -> (max_requests, window_seconds)
@@ -511,11 +531,18 @@ class RateLimiter:
             try:
                 count, left = self.backend.incr_window(key, window, max_req)
             except Exception as exc:
-                # A shared store that fails must not fail open: the whole point of
-                # documenting "an outage is a boot outage" is that the same limit
-                # is enforced in-process while it lasts, and that this is visible.
+                # Authentication and MFA guesses are cluster-wide controls. In
+                # production, a per-instance fallback would multiply their budget
+                # across serverless workers, so refuse those requests until the
+                # shared counter is healthy. Other buckets retain the documented
+                # availability fallback and expose it in limiter status.
                 self.in_memory_fallback += 1
-                print(f"[security] shared limiter unavailable ({exc}) — "
+                production = cfg.get("RE_ENV", "development").strip().lower() in ("production", "prod", "staging")
+                if production and bucket in self.FAIL_CLOSED_BUCKETS:
+                    print(f"[security] shared limiter unavailable ({exc.__class__.__name__}) — "
+                          f"refusing production {bucket} request")
+                    raise SharedRateLimitUnavailable("shared rate-limit state unavailable") from None
+                print(f"[security] shared limiter unavailable ({exc.__class__.__name__}) — "
                       f"enforcing {bucket} in-process until it returns")
                 return self._local(bucket, identity, max_req, window)
             if count > max_req:

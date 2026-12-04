@@ -51,6 +51,33 @@ def test_redact_secrets_masks_a_database_dsn():
     assert "postgresql://[REDACTED]@" in masked
 
 
+def test_stale_role_claim_cannot_grant_more_than_the_current_user_row():
+    from app.api import Ctx
+
+    ctx = object.__new__(Ctx)
+    ctx.claims = {"role": "admin"}
+    ctx.user = {"role": "viewer"}
+    assert ctx.role == "viewer", "a database-backed demotion must apply immediately"
+    ctx.claims = {"role": "viewer"}
+    ctx.user = {"role": "admin"}
+    assert ctx.role == "viewer", "a stale token must not inherit a later promotion"
+
+
+def test_neon_auth_identity_refuses_ambiguous_cross_tenant_email(monkeypatch):
+    from types import SimpleNamespace
+    from app import api
+
+    monkeypatch.setattr(sec, "is_revoked", lambda _token: False)
+    monkeypatch.setattr(api.neon, "verify_session_token", lambda _token: {
+        "id": "neon-user-synthetic", "email": "same@example.invalid", "session_id": "session-synthetic",
+    })
+    store = SimpleNamespace(db={"users": [
+        {"id": "usr-one", "tenant_id": "tnt-one", "email": "same@example.invalid", "role": "agent"},
+        {"id": "usr-two", "tenant_id": "tnt-two", "email": "same@example.invalid", "role": "admin"},
+    ]})
+    assert api.resolve_neon_auth_identity(store, "synthetic-neon-token") is None
+
+
 # --- finding 2: an agent must not echo a credential back -----------------------
 def test_agent_output_never_contains_the_credential_it_was_given():
     agent = {

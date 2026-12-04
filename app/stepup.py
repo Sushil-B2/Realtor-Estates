@@ -59,6 +59,7 @@ ACTIONS = {
     "kill_switch": {"label": "Engage or release the agent kill switch", "ttl": TICKET_TTL},
     "key_rewrap": {"label": "Re-wrap the root key under a new KEK", "ttl": TICKET_TTL},
     "user_delete": {"label": "Deactivate a member of staff", "ttl": TICKET_TTL},
+    "user_activate": {"label": "Reactivate a member of staff", "ttl": TICKET_TTL},
     "role_change": {"label": "Change a member's role", "ttl": TICKET_TTL},
     "mfa_reset": {"label": "Reset another account's second factor", "ttl": TICKET_TTL},
     "secret_write": {"label": "Write a CLI credential (Neon API key)", "ttl": TICKET_TTL},

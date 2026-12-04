@@ -1,8 +1,9 @@
 """Simulate two independent stores sharing one fake backend, without external services."""
 import copy
+import pytest
 import app.db as dbmod
-from app import sessions, security, shared_state
-from app.store import Store
+from app import api, sessions, security, shared_state
+from app.store import Store, COLLECTIONS
 
 class SharedBackend:
     rows = {}
@@ -11,18 +12,20 @@ class SharedBackend:
     def counts(self):
         return {'tenants': 1}
     def load_collection_admin(self, collection):
-        return [{'id': 't1', 'tenant_id': 't1'}] if collection == 'tenants' else []
+        seed = [{'id': 't1', 'tenant_id': 't1'}] if collection == 'tenants' else []
+        stored = [copy.deepcopy(doc) for (coll, _tid), records in self.rows.items()
+                  if coll == collection for doc in records.values()]
+        return seed + stored
     def load_all(self):
-        data = {'tenants': self.load_collection_admin('tenants')}
-        for (collection, _tid), records in self.rows.items():
-            data.setdefault(collection, []).extend(copy.deepcopy(list(records.values())))
-        return data
+        return {collection: self.load_collection_admin(collection) for collection in COLLECTIONS}
     def documents(self, collection, tenant):
         return copy.deepcopy(list(self.rows.get((collection, tenant), {}).values()))
     def get_document(self, collection, tenant, rid):
         return copy.deepcopy(self.rows.get((collection, tenant), {}).get(rid))
     def upsert_document(self, collection, tenant, doc):
         self.rows.setdefault((collection, tenant), {})[doc['id']] = copy.deepcopy(doc)
+    def append_audit(self, entry):
+        return copy.deepcopy(entry)
     def merge_document(self, collection, tenant, rid, patch, *, expect_hash=None, require_live=False):
         doc = self.rows.get((collection, tenant), {}).get(rid)
         if doc is None:
@@ -58,6 +61,33 @@ def configure(monkeypatch, stateless, fresh=None):
     monkeypatch.setattr(dbmod, 'configured', lambda: True)
     monkeypatch.setattr(dbmod, 'driver_available', lambda: True)
     monkeypatch.setattr(dbmod, 'PgBackend', SharedBackend)
+
+@pytest.mark.parametrize("stateless", [True, False], ids=["stateless", "snapshot"])
+def test_signup_persists_new_tenant_for_other_instances(tmp_path, monkeypatch, stateless):
+    configure(monkeypatch, stateless)
+    writer = Store(str(tmp_path / 'signup-writer.json'))
+    ctx = api.Ctx(
+        writer, "POST", "/api/v1/auth/signup", {},
+        {"org_name": "Synthetic Workspace", "name": "Test Owner",
+         "email": "signup-owner@example.invalid", "password": "SyntheticPass123!"},
+        {}, "127.0.0.1",
+    )
+    result = api.auth_signup(ctx)
+    tid = result["tenant"]["id"]
+    assert writer.backend.rows[("tenants", tid)][tid]["name"] == "Synthetic Workspace"
+
+    reader = Store(str(tmp_path / 'signup-reader.json'))
+    persisted = reader.get("tenants", tid, tid)
+    assert persisted and persisted["name"] == "Synthetic Workspace"
+    assert reader.get("users", tid, result["user"]["id"])["email"] == "signup-owner@example.invalid"
+
+    status, body, _ = api.handle(
+        reader, "GET", "/api/v1/tenant", {}, {},
+        {"authorization": f"Bearer {result['token']}"}, "127.0.0.1", None,
+    )
+    assert status == 200, body
+    assert body["name"] == "Synthetic Workspace"
+
 
 def test_snapshot_mode_other_instance_does_not_see_new_contact(tmp_path, monkeypatch):
     configure(monkeypatch, False)

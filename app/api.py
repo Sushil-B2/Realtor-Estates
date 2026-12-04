@@ -135,7 +135,15 @@ class Ctx:
 
     @property
     def role(self) -> str:
-        return self.claims.get("role", "viewer")
+        """Never grant more than the signed role, and apply DB-backed demotions now.
+
+        Promotions require a fresh token; a stale token cannot gain new privileges.
+        A lower role already committed to the user's row wins immediately, even if
+        a distributed epoch update is unavailable on another instance.
+        """
+        claimed = str(self.claims.get("role") or "viewer")
+        current = str(self.user.get("role") or claimed)
+        return current if ROLE_RANK.get(current, 0) < ROLE_RANK.get(claimed, 0) else claimed
 
     def can(self, action: str) -> bool:
         r = self.role
@@ -380,7 +388,9 @@ def auth_signup(ctx: Ctx) -> dict:
 
     tid = nid("tnt")
     slug = re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")[:40] or "tenant"
-    ctx.store.db["tenants"].append(
+    ctx.store.insert(
+        "tenants",
+        tid,
         {
             "id": tid,
             "tenant_id": tid,
@@ -1468,10 +1478,8 @@ def tenant_invite(ctx: Ctx) -> dict:
 def tenant_user_patch(ctx: Ctx) -> dict:
     ctx.require("manage_users")
     uid = ctx.params["uid"]
-    # Four different dangerous things arrive on this one route, and each gets its
-    # own confirmation targeted at *this* user id — so a ticket to change a role is
-    # not a ticket to delete, and a ticket for one colleague is not a ticket for
-    # another (docs/34 §3). Ungated: a rename, a phone number, an avatar.
+    # Sensitive identity changes require distinct confirmations targeted at this
+    # user id. Ungated work stays small: a rename, a phone number, an avatar.
     if ctx.body.get("mfa_reset") is True:
         ctx.require_step_up("mfa_reset", uid)
     if "role" in ctx.body:
@@ -1481,6 +1489,8 @@ def tenant_user_patch(ctx: Ctx) -> dict:
     target = ctx.store.get("users", ctx.tid, uid)
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    if "active" in ctx.body and bool(ctx.body["active"]) and not target.get("active", True):
+        ctx.require_step_up("user_activate", uid)
     if target["role"] == "owner" and ctx.role != "owner":
         raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can modify the owner account.")
     patch = {}
@@ -1508,19 +1518,24 @@ def tenant_user_patch(ctx: Ctx) -> dict:
                       "mfa_last_step": 0, "mfa_enrolled_at": 0,
                       "mfa_failures": 0, "mfa_locked_until": 0})
     was_role = target["role"]
-    ctx.store.update("users", ctx.tid, uid, patch)
-    # A role change has to bite on every instance, not just this one, or a demoted
-    # user keeps the old role wherever the load balancer sends them. There is no
-    # single token to revoke here — every live token for the user is now wrong — so
-    # this bumps the user's own epoch, which `verify_token` compares against
-    # (docs/31).
-    #
-    # The previous line was `if "role" in patch and "role" in (patch.get("role"),)`,
-    # and the second test is never true: `"role" in ("manager",)` asks whether the
-    # *string* "role" is one of the elements. It was dead code, so `REVOKED.add(uid)`
-    # never ran — a demoted manager kept a working token for eight hours.
-    if patch.get("role") and patch["role"] != was_role:
-        sec.bump_epoch(uid)
+    role_changed = bool(patch.get("role") and patch["role"] != was_role)
+    active_changed = bool("active" in patch and bool(patch["active"]) != bool(target.get("active", True)))
+    security_changed = role_changed or active_changed or ctx.body.get("mfa_reset") is True
+    if security_changed:
+        # Session rows are durable and checked fresh by the Vercel entrypoint.
+        # Revoke before committing a role/status/MFA change: a partial failure may
+        # sign the target out, but cannot leave a stale privileged session alive.
+        reason = ("role_changed" if role_changed else
+                  "account_status_changed" if active_changed else "mfa_reset")
+        sess.revoke_all(ctx.store, ctx.tid, uid, reason, by=ctx.user.get("id", ""))
+        try:
+            sec.bump_epoch(uid)
+        except sec.EpochStateUnavailable:
+            raise ApiError(503, "SESSION_STATE_UNAVAILABLE",
+                           "Shared session security state is temporarily unavailable. Retry shortly.")
+    saved = ctx.store.update("users", ctx.tid, uid, patch)
+    if saved is None:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
     ctx.audit("user.updated", uid, patch)
     return {"ok": True, "user": {**{k: target[k] for k in ("id", "name", "email", "role")}, **patch}}
 
@@ -9153,7 +9168,10 @@ def resolve_neon_auth_identity(store: Store, token: str) -> tuple[dict, dict, di
     if not email:
         return None
     matches = [u for u in store.db["users"] if str(u.get("email") or "").lower() == email]
-    if not matches:
+    # Neon Auth tokens carry an email, not a workspace. If legacy data or a
+    # concurrent signup created duplicate mappings, guessing the first row could
+    # bind the identity to the wrong tenant; ambiguous identity fails closed.
+    if len(matches) != 1:
         return None
     user = matches[0]
     sid = str(verified.get("session_id") or f"nauth_{verified['id'][:16]}")
@@ -9179,6 +9197,13 @@ def _storage_unavailable() -> tuple[int, dict, dict]:
     """The durable store is down: a retryable 503 with a trace id, never a 500 (SEN-004)."""
     return 503, {"error": {"code": "STORAGE_UNAVAILABLE",
                            "message": "Storage is temporarily unavailable. Retry shortly.",
+                           "trace_id": nid("trc")}}, {"Retry-After": "2"}
+
+
+def _shared_security_unavailable() -> tuple[int, dict, dict]:
+    """A shared security control is unavailable; refuse rather than downgrade."""
+    return 503, {"error": {"code": "SHARED_SECURITY_STATE_UNAVAILABLE",
+                           "message": "Shared security controls are temporarily unavailable. Retry shortly.",
                            "trace_id": nid("trc")}}, {"Retry-After": "2"}
 
 
@@ -9246,7 +9271,10 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
     public = getattr(fn, "_public", False)
     bucket = getattr(fn, "_bucket", None) or ("write" if method in ("POST", "PATCH", "PUT", "DELETE") else "read")
 
-    ok, remaining, retry = sec.LIMITER.check(bucket, client_ip)
+    try:
+        ok, remaining, retry = sec.LIMITER.check(bucket, client_ip)
+    except sec.SharedRateLimitUnavailable:
+        return _shared_security_unavailable()
     if not ok:
         return 429, {"error": {"code": "RATE_LIMITED", "message": "Too many requests.", "trace_id": nid("trc")}}, {"Retry-After": str(retry)}
 
@@ -9391,6 +9419,8 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
         return 400, {"error": {"code": "VALIDATION_FAILED", "message": str(e), "trace_id": nid("trc")}}, {}
     except StorageUnavailable:
         return _storage_unavailable()
+    except sec.EpochStateUnavailable:
+        return _shared_security_unavailable()
     except Exception as e:  # never leak internals
         import traceback
 

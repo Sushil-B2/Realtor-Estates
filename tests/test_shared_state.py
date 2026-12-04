@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from app import config as cfg  # noqa: E402
 from app import security as sec  # noqa: E402
 from app import shared_state as ss  # noqa: E402
+from app import stepup  # noqa: E402
 
 
 def free_port() -> int:
@@ -136,11 +137,37 @@ def test_a_refused_eval_falls_back_to_incr_and_expire(fake_redis_no_eval):
         r.close()
 
 
-def test_a_bad_scheme_is_refused_rather_than_downgraded():
+def test_an_unrelated_scheme_is_refused():
     with pytest.raises(ss.SharedStateError) as exc:
-        ss.Redis("rediss://cache.internal:6379")
+        ss.Redis("https://cache.internal:6379")
     assert exc.value.code == "REDIS_SCHEME"
-    assert "rediss" in exc.value.message
+
+
+def test_rediss_uses_verified_tls_and_sni(monkeypatch):
+    seen = {}
+
+    class FakeSocket:
+        def setsockopt(self, *args):
+            seen["tcp_nodelay"] = True
+
+        def close(self):
+            seen["closed"] = True
+
+    class FakeTLSContext:
+        def wrap_socket(self, sock, *, server_hostname):
+            seen["server_hostname"] = server_hostname
+            seen["wrapped"] = sock
+            return sock
+
+    raw = FakeSocket()
+    monkeypatch.setattr(ss.socket, "create_connection", lambda *a, **k: raw)
+    monkeypatch.setattr(ss.ssl, "create_default_context", lambda: FakeTLSContext())
+    client = ss.Redis("rediss://cache.example.test:6380/0")
+    assert client.tls is True
+    assert seen["tcp_nodelay"] is True
+    assert seen["server_hostname"] == "cache.example.test"
+    assert seen["wrapped"] is raw
+    client.close()
 
 
 def test_an_unreachable_redis_is_an_error_not_a_silent_default():
@@ -213,14 +240,17 @@ def test_the_redis_and_file_backends_report_different_limits_honestly(fake_redis
     r = ss.Redis(fake_redis)
     try:
         assert r.info()["redis_version"]
+        assert r.info()["tls"] is False
     finally:
         r.close()
     described = ss.describe()
-    assert described["claims"]["tls"] in (False, None), "this client is plaintext; say so"
+    assert described["claims"]["tls"] in (False, True, None)
 
 
 def test_a_dead_store_falls_back_to_enforcing_in_process(fake_redis, monkeypatch):
-    """A shared store that dies mid-flight must not fail open."""
+    """Development keeps the documented local fallback when the store dies."""
+    monkeypatch.setenv("RE_ENV", "development")
+    monkeypatch.setenv("RE_LIMITER_OFF", "0")
     limiter = sec.RateLimiter({"auth": (2, 60)})
     limiter.backend = ss.Redis(fake_redis)
     limiter.shared = True
@@ -230,6 +260,59 @@ def test_a_dead_store_falls_back_to_enforcing_in_process(fake_redis, monkeypatch
     assert results[0] is True and results[1] is True
     assert results[2] is False, "the in-process fallback still has to enforce the limit"
     assert limiter.in_memory_fallback >= 1
+
+
+def test_production_auth_rate_limits_fail_closed_when_redis_dies(monkeypatch):
+    class BrokenBackend:
+        def incr_window(self, *args):
+            raise OSError("offline")
+
+    monkeypatch.setenv("RE_ENV", "production")
+    monkeypatch.setenv("RE_LIMITER_OFF", "0")
+    limiter = sec.RateLimiter({"auth": (2, 60)})
+    limiter.backend = BrokenBackend()
+    limiter.shared = True
+    with pytest.raises(sec.SharedRateLimitUnavailable):
+        limiter.check("auth", "hashed-account-key")
+    assert limiter.in_memory_fallback == 1
+
+
+def test_corrupt_shared_security_files_fail_closed(tmp_path):
+    shared = ss.SharedFiles(str(tmp_path))
+
+    shared.set_ttl("epoch:user-a", "3", 60)
+    kv_path = tmp_path / f"kv-{ss._sha('epoch:user-a')}.json"
+    kv_path.write_text("{truncated", encoding="utf-8")
+    with pytest.raises(ss.SharedStateError):
+        shared.get("epoch:user-a")
+
+    shared.revoke("jti-revoked", 60)
+    (tmp_path / "revoked.json").write_text("{truncated", encoding="utf-8")
+    with pytest.raises(ss.SharedStateError):
+        shared.is_revoked("jti-revoked")
+
+    shared.claim_once("stepup:first", 60)
+    (tmp_path / "once.json").write_text("{truncated", encoding="utf-8")
+    with pytest.raises(ss.SharedStateError):
+        shared.claim_once("stepup:second", 60)
+
+    assert stepup.Spent(shared).claim("stepup:third") == "unavailable"
+
+
+def test_corrupt_shared_rate_bucket_does_not_reset_the_budget(tmp_path):
+    shared = ss.SharedFiles(str(tmp_path))
+    shared.incr_window("rate:auth:test", 60, 3)
+    shared._rate_file("rate:auth:test").write_text("{truncated", encoding="utf-8")
+    with pytest.raises(ss.SharedStateError):
+        shared.incr_window("rate:auth:test", 60, 3)
+
+
+def test_file_backend_health_reports_persistence_correctly(tmp_path, monkeypatch):
+    file_backend = ss.SharedFiles(str(tmp_path))
+    monkeypatch.setattr(ss, "ADAPTER", file_backend)
+    monkeypatch.setattr(ss, "NAME", "file")
+    monkeypatch.setattr(ss, "SHARED", True)
+    assert ss.describe()["claims"]["survives_restart"] is True
 
 
 # ===========================================================================
@@ -267,6 +350,41 @@ def test_a_role_change_retires_every_token_for_that_user():
     assert sec.verify_token(fresh) is not None, "a token minted after the change must work"
 
 
+def test_shared_epoch_outage_does_not_report_a_local_success(monkeypatch):
+    uid = "u-epoch-outage-test"
+    token = sec.issue_token({"uid": uid, "role": "manager"})
+
+    class FlakyShared:
+        value = 0
+        healthy = False
+
+        def get(self, key):
+            if not self.healthy:
+                raise OSError("offline")
+            return str(self.value)
+
+        def incr(self, key, ttl):
+            if not self.healthy:
+                raise OSError("offline")
+            self.value += 1
+            return self.value
+
+        def is_revoked(self, jti):
+            if not self.healthy:
+                raise OSError("offline")
+            return False
+
+    adapter = FlakyShared()
+    monkeypatch.setattr(sec.shared, "SHARED", True)
+    monkeypatch.setattr(sec.shared, "ADAPTER", adapter)
+    assert sec.verify_token(token) is None, "epoch lookup outage must refuse token verification"
+    with pytest.raises(sec.EpochStateUnavailable):
+        sec.bump_epoch(uid)
+    assert adapter.value == 0, "a failed shared bump must not pretend to have advanced the cluster epoch"
+    adapter.healthy = True
+    assert sec.verify_token(token) is not None, "no role change occurred, so recovery may accept the token"
+
+
 def test_a_role_change_actually_reaches_the_epoch_bump():
     """The old line was `if "role" in patch and "role" in (patch.get("role"),)`.
 
@@ -282,6 +400,9 @@ def test_a_role_change_actually_reaches_the_epoch_bump():
     code = "\n".join(code_lines)
     assert 'in (patch.get("role"),)' not in code, "the tautology is back"
     assert "bump_epoch(uid)" in patch_fn, "a role change no longer retires tokens"
+    assert "sess.revoke_all" in patch_fn, "a role change must end target sessions in durable storage"
+    assert patch_fn.index("sess.revoke_all") < patch_fn.index('ctx.store.update("users"'), \
+        "target sessions must be ended before the new role is committed"
     assert "!= was_role" in patch_fn, "the bump must be conditional on an actual change"
 
 
@@ -456,6 +577,7 @@ def test_a_configured_backend_that_does_not_answer_is_fatal_in_production(tmp_pa
     must not start with per-instance limits and look healthy."""
     port = free_port()
     env = {**os.environ, "RE_DATA_DIR": str(tmp_path), "RE_DB": "json",
+           "RE_MASTER_KEY": os.urandom(32).hex(),
            "RE_ENV": "production", "RE_SHARED_STATE": "redis",
            "RE_REDIS_URL": f"redis://127.0.0.1:{port}", "RE_REDIS_TIMEOUT": "0.3",
            "RE_LIMITER_OFF": "0", "PORT": "0"}

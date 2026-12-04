@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -55,12 +57,46 @@ assert "app.store" not in sys.modules
     child_env = {
         "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1",
         "DATABASE_URL": os.urandom(16).hex(), "RE_MASTER_KEY": os.urandom(32).hex(),
+        "RE_REDIS_URL": "rediss://cache.example.test:6379/0", "RE_SHARED_STATE": "redis",
         "RE_ENV": "production", "RE_DB": "postgres", "RE_DB_STRICT": "1",
         "RE_SKIP_BOOT_MIGRATE": "1",
     }
     result = subprocess.run([sys.executable, "-c", program], cwd=ROOT,
                             env=child_env, capture_output=True, timeout=20)
     assert result.returncode == 0, "Preview accepted missing maintenance configuration"
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "shared_mode"),
+    [
+        ("redis://cache.example.test:6379/0", "redis"),
+        ("rediss://cache.example.test:6379/0", "memory"),
+        ("rediss://cache.example.test:6379/0", "file"),
+    ],
+)
+def test_vercel_rejects_non_tls_or_nonshared_security_state(redis_url, shared_mode):
+    program = '''
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("vercel_entry", "api/index.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+assert not m.ready
+assert issubclass(m.handler, m.Unavailable)
+assert "app.store" not in sys.modules
+'''
+    child_env = {
+        "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1",
+        "DATABASE_URL": "synthetic-runtime-db",
+        "RE_ADMIN_DATABASE_URL": "synthetic-maintenance-db",
+        "RE_MASTER_KEY": "synthetic-master-key-for-gate-test",
+        "RE_REDIS_URL": redis_url,
+        "RE_SHARED_STATE": shared_mode,
+        "RE_ENV": "production", "RE_DB": "postgres", "RE_DB_STRICT": "1",
+        "RE_SKIP_BOOT_MIGRATE": "1",
+    }
+    result = subprocess.run([sys.executable, "-c", program], cwd=ROOT,
+                            env=child_env, capture_output=True, timeout=20)
+    assert result.returncode == 0, "Vercel accepted insecure or per-instance shared state"
 
 
 def test_vercel_configured_boot_requires_existing_data():
@@ -82,6 +118,7 @@ assert not issubclass(m.handler, m.Unavailable)
 assert os.environ.get("RE_REQUIRE_EXISTING_DATA") == "1"
 assert os.environ.get("RE_STATELESS_READS") == "1"
 assert os.environ.get("RE_FRESH_SESSIONS") == "1"
+assert os.environ.get("RE_SHARED_STATE") == "redis"
 assert os.environ.get("RE_AUTOMATION_TICK") == "0"
 '''
     child_env = {
@@ -89,6 +126,8 @@ assert os.environ.get("RE_AUTOMATION_TICK") == "0"
         "DATABASE_URL": os.urandom(16).hex(),
         "RE_ADMIN_DATABASE_URL": os.urandom(16).hex(),
         "RE_MASTER_KEY": os.urandom(32).hex(),
+        "RE_REDIS_URL": "rediss://cache.example.test:6379/0",
+        "RE_SHARED_STATE": "redis",
         "RE_ENV": "production", "RE_DB": "postgres", "RE_DB_STRICT": "1",
         "RE_SKIP_BOOT_MIGRATE": "1",
     }

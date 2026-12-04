@@ -129,7 +129,7 @@ def test_a_password_only_account_gets_the_shorter_ticket():
 
 def test_every_gated_action_is_named_and_described():
     """A gate with an unhelpful message is a support ticket; each action has a label."""
-    assert len(stepup.ACTIONS) == 8
+    assert len(stepup.ACTIONS) == 9
     for name, meta in stepup.ACTIONS.items():
         assert meta["label"] and len(meta["label"]) > 10, name
         assert meta["ttl"] > 0
@@ -372,6 +372,54 @@ def test_every_route_the_plan_names_is_actually_gated(owner):
     # Prove the 423 ran *before* the side effect on the credential file:
     status, key_state, _ = owner.call("GET", "/api/v1/setup/neon-key")
     assert status == 200 and key_state["configured"] is False, key_state
+
+
+def test_role_change_ends_target_sessions_before_returning(owner):
+    email = f"role-revoke-{int(time.time())}@example.in"
+    status, made, _ = owner.call("POST", "/api/v1/tenant/users",
+                                 {"name": "Role target", "email": email,
+                                  "role": "agent", "password": PASSWORD})
+    assert status == 200, made
+    uid = made["user"]["id"]
+
+    target_session = Session()
+    target_session.login(email, PASSWORD)
+    assert target_session.call("GET", "/api/v1/auth/me")[0] == 200
+
+    headers = step_up_headers(owner, "role_change", uid)
+    status, body, _ = owner.call("PATCH", f"/api/v1/tenant/users/{uid}",
+                                 {"role": "viewer"}, headers=headers)
+    assert status == 200, body
+    ended, payload, _ = target_session.call("GET", "/api/v1/auth/me")
+    assert ended == 401, payload
+
+
+def test_deactivate_and_reactivate_require_step_up_and_end_old_sessions(owner):
+    email = f"status-revoke-{int(time.time())}@example.in"
+    status, made, _ = owner.call("POST", "/api/v1/tenant/users",
+                                 {"name": "Status target", "email": email,
+                                  "role": "agent", "password": PASSWORD})
+    assert status == 200, made
+    uid = made["user"]["id"]
+    target_session = Session()
+    target_session.login(email, PASSWORD)
+
+    headers = step_up_headers(owner, "user_delete", uid)
+    status, body, _ = owner.call("PATCH", f"/api/v1/tenant/users/{uid}",
+                                 {"active": False}, headers=headers)
+    assert status == 200, body
+    assert target_session.call("GET", "/api/v1/auth/me")[0] == 401
+
+    headers = step_up_headers(owner, "user_activate", uid)
+    status, body, _ = owner.call("PATCH", f"/api/v1/tenant/users/{uid}",
+                                 {"active": True}, headers=headers)
+    assert status == 200, body
+    assert target_session.call("GET", "/api/v1/auth/me")[0] == 401, \
+        "reactivating an account must not resurrect its old session"
+
+    fresh = Session()
+    fresh.login(email, PASSWORD)
+    assert fresh.call("GET", "/api/v1/auth/me")[0] == 200
 
 
 def test_a_rename_is_still_ordinary_work(owner):
