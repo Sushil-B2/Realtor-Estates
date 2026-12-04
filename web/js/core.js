@@ -1333,7 +1333,7 @@ function applyBootstrapState(b) {
   if (!b) return;
   RE.state.bootstrap = b;
   if (b.csrf) rememberAuth(RE.state.token, b.csrf);
-  if (b.me) RE.state.me = b.me;
+  if (b.me) { RE.state.me = b.me; RE.offlineOutbox.purgeForeign(); }
   RE.state.pending = b.pending_approvals || 0;
   RE.state.inboxBadge = b.inbox_unread || 0;
   RE.state.slaOverdue = (b.sla && b.sla.overdue) || 0;
@@ -1554,15 +1554,18 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (act === 'logout') {
-    clearAuthHint();
-    stopLiveSync();
-    invalidateCaches();
-    api('/api/v1/auth/logout', { method: 'POST', body: {}, silent: true }).finally(() => {
-      RE.state.me = null;
-      RE.state.bootstrap = null;
+    RE.offlineOutbox.clearOnSignOut().then((ok) => {
+      if (!ok) return;
+      clearAuthHint();
+      stopLiveSync();
       invalidateCaches();
-      rememberAuth(null, null);
-      renderAuth();
+      api('/api/v1/auth/logout', { method: 'POST', body: {}, silent: true }).finally(() => {
+        RE.state.me = null;
+        RE.state.bootstrap = null;
+        invalidateCaches();
+        rememberAuth(null, null);
+        renderAuth();
+      });
     });
     return;
   }
@@ -1598,6 +1601,7 @@ document.addEventListener('submit', async (e) => {
       invalidateCaches();
       // Immediate entry using returned user/tenant — zero extra /auth/me wait!
       RE.state.me = { user: res.user, tenant: res.tenant };
+      RE.offlineOutbox.purgeForeign();
       ensureShell({});
       startLiveSync();
       const targetHash = '#/dashboard';
@@ -1672,29 +1676,80 @@ document.addEventListener('DOMContentLoaded', () => { if (window.RE_BOOT !== fal
 
 /* ---------------- Offline Field-Agent Outbox (v1.32.0) ---------------- */
 RE.offlineOutbox = {
+  // Every queued change is stamped with the account that made it. The server
+  // applies a sync to the signed-in session's workspace, so an unstamped or
+  // foreign change must never be sent (cross-workspace write risk).
+  ownerKey() {
+    const me = RE.state.me;
+    if (!me || !me.user || !me.tenant) return '';
+    const tid = me.tenant.id || me.tenant.tenant_id || '';
+    const uid = me.user.id || '';
+    return tid && uid ? `${tid}:${uid}` : '';
+  },
   read() {
-    try { return JSON.parse(localStorage.getItem('re_offline_outbox') || '[]'); }
+    try { const v = JSON.parse(localStorage.getItem('re_offline_outbox') || '[]'); return Array.isArray(v) ? v : []; }
     catch (_) { return []; }
   },
+  write(list) {
+    try {
+      if (list.length) localStorage.setItem('re_offline_outbox', JSON.stringify(list.slice(-50)));
+      else localStorage.removeItem('re_offline_outbox');
+    } catch (_) {}
+  },
+  readMine() {
+    const key = RE.offlineOutbox.ownerKey();
+    if (!key) return [];
+    return RE.offlineOutbox.read().filter((m) => m && m.owner === key);
+  },
+  // Removes queued changes that do not belong to the signed-in account
+  // (other accounts, or legacy entries that cannot be attributed).
+  purgeForeign() {
+    const key = RE.offlineOutbox.ownerKey();
+    const all = RE.offlineOutbox.read();
+    const keep = all.filter((m) => m && key && m.owner === key);
+    const removed = all.length - keep.length;
+    if (removed > 0) RE.offlineOutbox.write(keep);
+    return removed;
+  },
   enqueue(mutation) {
+    const owner = RE.offlineOutbox.ownerKey();
+    if (!owner) return null; // never queue anonymously
     const item = Object.assign({
       client_mutation_id: 'mut_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
       queued_at: Math.floor(Date.now() / 1000),
-    }, mutation);
+    }, mutation, { owner });
     const list = RE.offlineOutbox.read();
     list.push(item);
-    try { localStorage.setItem('re_offline_outbox', JSON.stringify(list.slice(-50))); } catch (_) {}
+    RE.offlineOutbox.write(list);
     return item;
   },
   async flush() {
-    const list = RE.offlineOutbox.read();
-    if (!list.length || !navigator.onLine || !RE.state.me) return null;
+    const mine = RE.offlineOutbox.readMine();
+    if (!mine.length || !navigator.onLine || !RE.state.me) return null;
     try {
-      const res = await api('/api/v1/offline/sync', { method: 'POST', body: { mutations: list }, silent: true });
-      try { localStorage.setItem('re_offline_outbox', '[]'); } catch (_) {}
+      const body = mine.map(({ owner, ...rest }) => rest);
+      const res = await api('/api/v1/offline/sync', { method: 'POST', body: { mutations: body }, silent: true });
+      const sent = new Set(mine.map((m) => m.client_mutation_id));
+      const owner = mine[0].owner;
+      RE.offlineOutbox.write(RE.offlineOutbox.read().filter(
+        (m) => !(m && m.owner === owner && sent.has(m.client_mutation_id))));
       if (res.applied) toast(`Synced ${res.applied} offline field update(s)`, 'ok');
       return res;
     } catch (_) { return null; }
+  },
+  // Sign-out: try to sync first, ask before discarding anything still unsent,
+  // then delete the whole queue from this device. Returns false to cancel.
+  async clearOnSignOut() {
+    if (RE.offlineOutbox.readMine().length) await RE.offlineOutbox.flush();
+    const left = RE.offlineOutbox.readMine().length;
+    if (left && !window.confirm(
+      `${left} change(s) made offline have not reached the server yet.\n\n` +
+      'Signing out will delete them from this device.\n\n' +
+      'Press Cancel to stay signed in and try again when you are online.')) {
+      return false;
+    }
+    RE.offlineOutbox.write([]);
+    return true;
   },
 };
 window.addEventListener('online', () => { RE.offlineOutbox.flush(); });

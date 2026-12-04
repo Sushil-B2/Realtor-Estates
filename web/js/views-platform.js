@@ -1458,7 +1458,7 @@ Content-Type: application/json
 RE.actions['offline-pwa-console'] = async () => {
   try {
     const subs = await api('/api/v1/push/subscriptions');
-    const queued = RE.offlineOutbox ? RE.offlineOutbox.read() : [];
+    const queued = RE.offlineOutbox ? RE.offlineOutbox.readMine() : [];
     modal({
       title: 'Field-Agent Offline Outbox & Web Push Registry',
       body: `<div class="row"><span class="b small">Queued Offline Mutations: ${queued.length}</span>

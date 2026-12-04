@@ -45,6 +45,19 @@ changelog entry:
   sends same-origin credentials instead of `credentials: 'omit'`, which had turned every
   submission into a sign-in redirect.
 
+## 1.39.1 — 2026-12-04 (Consolidated audit fixes: signup workspace save, offline queue scope, docs)
+
+See `docs/52-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`.
+
+- **Signup workspace save:** new workspaces are saved through the database layer,
+  not kept only in memory. Regression tests pass.
+- **Offline queue (`web/js/core.js`):** queued changes belong to the account that
+  made them and sync only for that account. Sign-out syncs first, then asks before
+  discarding unsent changes. Leftovers from another account are removed at sign-in.
+  Tests: `tests/test_offline_outbox_scope.py` (6 cases).
+- **Vercel entrypoint:** explicit `handler` class is in place (commit `e896126`).
+- **Source of truth:** GitHub integration branch. Not deployed from this workspace.
+
 ## 1.39.0 — 2026-11-17 (Stateless W3C OTLP Observability, Enterprise OIDC/SSO & Automated `sa11y` WCAG 2.2 AA Gate)
 
 Closes Competitive Benchmark Gaps #5 and #6
