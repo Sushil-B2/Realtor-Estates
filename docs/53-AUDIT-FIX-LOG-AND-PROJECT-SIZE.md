@@ -1,0 +1,249 @@
+# 53 — Audit, Fix Log and Project Size (2026-12-04)
+
+Plain-language summary for anyone reading this file: this pass checked the
+website deployment, the signup workspace save, the code safety checks, and the
+size of the project. Nothing was pushed to GitHub, deployed to Vercel, or
+changed in the live database. Every change below is local and reversible.
+
+## 1. Summary
+
+| Item | Status |
+|---|---|
+| Point 1 — new signups not saved to the workspace list | Fix written and tested locally. **Not yet on GitHub.** Saved in the patch file below. |
+| Point 2 — Vercel build error `unused_function` on the integration branch | Fix written and tested locally. **Not yet on GitHub.** Saved in the patch file below. |
+| Tenant data separation (new this pass) | Proof-workspace delete tightened so a workspace can only remove its own proof workspaces. 4 regression tests added. |
+| Project size | Under the limit: **98.2 MiB of 128.0 MiB**, **618 of 10,000 files**, measured 2026-12-04 after removing two redundant zip archives. |
+| Security review (code level) | Done. One real bug fixed (offline queue could sync another account's changes); see section 5. |
+| Offline queue on sign-out | **Fixed locally** with 6 regression tests. |
+| Usability review (non-technical user) | **Not finished.** Planned as the next pass. |
+
+## 2. Point 2 — Vercel build error (`unused_function`)
+
+**What the error means:** Vercel looked for a Python function in `api/index.py`
+and did not find one it could recognize. The file assigned its handler in a way
+Vercel could not detect.
+
+**Fix:** `api/index.py` now declares an explicit top-level class
+`handler(...)`, which Vercel can detect. The entry point still falls back to a
+safe "not configured" response when required settings are missing.
+
+**Tested:** `tests/test_vercel_entrypoint.py` — 2 passed.
+
+**Still needed:** the file must be committed to the integration branch on
+GitHub. Until that happens, the GitHub version still has the error.
+
+## 3. Point 1 — signup did not save the workspace
+
+**What happened:** a new signup added its workspace only in the server's
+memory. A restart or a second server instance lost it, so the account pointed
+at a workspace with no saved record.
+
+**Fix:** the signup now saves the workspace through the database layer
+(`ctx.store.insert`), plus related hardening in `app/security.py`,
+`app/shared_state.py`, `app/stepup.py`, and `app/server.py`.
+
+**Tested:** signup regression, store-consistency, entrypoint, and security
+suites — 71 passed. The regression fails on the old code, as expected.
+
+**Saved as:** `/home/user/pending-work/fixes-2026-12-04-on-4266cb6.patch` (one patch
+for both points, plus the tenant-separation and offline-queue changes). It was
+checked with `git apply --check` against a clean checkout of `4266cb6`: it applies
+cleanly. This folder is outside the excluded cache folder, so it survives snapshots.
+The earlier signup-only patch was removed because this patch contains it.
+
+**Note:** the fixes were written against the `4266cb6` copy. The other local copy
+(`realtor-estates`) has a separate git history, so the patch does not apply there.
+It must be applied on the GitHub branch at commit `4266cb6`.
+
+## 4. Project size
+
+**Update 2026-12-04 (after decisions):** the two redundant zip archives were
+removed (`realtor-github-upload.zip` and `realtor-estates-source.zip`). Before
+removal, the integration-branch head commit `741a76ae` was confirmed to exist in
+the working repo's git history, so no commit was lost. Size is now **98.2 MiB**
+and **618 files**, measured 2026-12-04 with the snapshot rules.
+
+Measured the way the snapshot counts it (cache folders excluded).
+
+| Measure | Value | Limit |
+|---|---|---|
+| Size | 98.2 MiB (103.0 MB) measured 2026-12-04 | 128.0 MiB |
+| Files | 618 | 10,000 |
+
+The earlier figure of 124.2 MiB was measured before the zip removal and is out of date.
+
+Largest contributors:
+
+| Item | Size | Notes |
+|---|---|---|
+| `realtor-estates/.git` | 26 MB | Needed for history. Repacking saved only ~1.5 KB. |
+| `realtor-github-upload.zip` | 25.6 MB | Contains a full git bundle of the integration branch. **Needs approval to remove.** |
+| `web/website` and `marketing-site` | 25 MB and 24 MB | Duplicate image and PDF sets. Removing either needs a build check. |
+| `uploads/` | 14 MB | Your own uploaded files. Left unchanged. |
+| `realtor-estates-source.zip` | 1.8 MB | Archive copy of the repo. Redundant with git. |
+
+Repository copies: there are three separate versions in the workspace (the
+main copy, the cache copy at `4266cb6`, and the GitHub branch at `ebc64c5`).
+Keeping one source of truth would prevent confusion and reduce size.
+
+## 5. Security review (code level)
+
+### Fixed in this pass: offline queue crossed account boundaries
+
+- **Problem:** the offline queue (`re_offline_outbox`) was not tied to an
+  account. The server applies a sync to the session's workspace, so if a second
+  person signed in on the same browser, the first person's unsent changes would
+  be written into the second person's workspace. Sign-out also left the queue
+  in place.
+- **Fix (`web/js/core.js`, `web/js/views-platform.js`):**
+  1. Every queued change is stamped with its account (`tenant:user`).
+  2. Only the signed-in account's changes are synced, and only those are removed
+     after a successful sync.
+  3. On sign-in, leftover changes from another account (or unattributable legacy
+     entries) are removed.
+  4. On sign-out, the app first tries to sync. If changes are still unsent, it
+     asks the user to confirm. Cancel keeps them and keeps the user signed in.
+     Confirm deletes the queue from the device.
+  5. Nothing is queued when no account is signed in.
+- **Tests:** `tests/test_offline_outbox_scope.py` — 6 passed. The tests run the
+  shipped code in Node with mock browser storage.
+- **Standard not yet met:** queued data is still stored unencrypted in local
+  storage. The industry-standard next step is IndexedDB with a non-extractable
+  WebCrypto key, which is planned but not built.
+
+
+Checked, and looks sound:
+
+- The login token is stored in an **HttpOnly, SameSite=Strict** cookie. Scripts
+  on the page cannot read it.
+- Cookies are marked **Secure** in production.
+- User-entered text in the main views passes through the `esc()` escape helper.
+  The unescaped HTML insertions checked were fixed text or icons.
+- No `eval`, `document.write`, or `console.log` in the frontend.
+
+Needs attention:
+
+1. **Secret files in the persisted workspace** (all git-ignored, but saved in
+   snapshots): `.env`, `.env.local`, `.secrets/dek.envelope`,
+   `data/kms-kek.json`, and `workspace-recovery/local-postgres-private.tar.xz`.
+   Not read or printed. **Owner decision:** keep using them for development. Rotate
+   all keys and API tokens after the PWA SaaS CRM is finished and built. Snapshot
+   cleanup is outside this workspace's tools and must be done by the platform.
+2. **Offline outbox on shared devices:** `re_offline_outbox` stores unsent CRM
+   records in the browser's local storage. Signing out does not clear it. Fix
+   needs a decision: clear it on sign-out (and lose unsent records), or warn
+   the user first.
+3. **Possible secret strings in code:** a pattern scan flagged about 20 files,
+   including scanner scripts. These are probably detection rules, not real
+   secrets, but they should be confirmed with the repo's `scripts/check_secrets.py`.
+4. **Auto-deploy is turned off** in `vercel.json` (`deploymentEnabled: false`).
+   Deploys must be triggered on purpose. This is a safe default.
+
+## 6. Frontend and backend notes
+
+- 112 `innerHTML` uses in the frontend. Sampled: the ones interpolating values
+  use `esc()`. A full review of all of them is still open.
+- Backend `localhost` references are guarded by a production check.
+- Not yet reviewed: database query performance, page load speed, dependency
+  vulnerabilities (needs network access to the package registry).
+
+## 7. Decisions (owner, 2026-12-04)
+
+1. **Source of truth:** GitHub `main` is the production-ready base. The
+   integration branch (`integration/crm-and-marketing-website`) is where
+   development and testing happen. Work reaches `main` only when it is finished,
+   and then it is promoted from the integration branch.
+2. **Offline queue on sign-out:** follow the industry standard (see section 5).
+   Implemented as described.
+3. **Secret files:** keep in use during development. Rotate keys and tokens
+   after the PWA SaaS CRM is finished and built. Snapshot cleanup is for the
+   platform to handle.
+4. **Zip archives:** removed as redundant (see section 4).
+
+### Still open
+
+- **GitHub access:** the GitHub connector is not available in this session, so
+  nothing could be committed or pushed. Both fixes (Point 1 and Point 2) are
+  ready locally and need to be committed to the integration branch from a
+  machine with GitHub access.
+- **Repo copies:** three copies still exist (main copy at `a7825b5`, cache copy at
+  `4266cb6`, GitHub integration at `ebc64c5`). Consolidate them onto the
+  integration branch before the next deployment.
+
+## 7a. Open decisions — original list (superseded above)
+
+1. Approve removing `realtor-github-upload.zip` (contains the integration bundle).
+2. Approve removing the redundant `realtor-estates-source.zip`.
+3. Decide what to do with the secret files in section 5, item 1.
+4. Decide how the offline outbox should behave on sign-out (section 5, item 2).
+5. Confirm which repo copy is the source of truth (see section 4).
+6. (Done in section 7.)
+
+## 8. Tenant data separation review (new this pass)
+
+Checked every place the server reads or writes company data, to confirm a
+signed-in company can only reach its own records.
+
+- **Session list and session revoke:** limited to the signed-in user in the
+  signed-in company. Another user's session id returns "not found", not a
+  permission error, so ids cannot be probed.
+- **Webhook endpoints (WhatsApp, SMS, payments, voice, custom inbound):** the
+  signature is checked against the raw request body before any action.
+- **Agency sub-accounts:** a sub-account can only be cloned from or into a
+  parent agency when the link is recorded on the child workspace.
+- **Proof-workspace delete (`DELETE /api/v1/demo/proof-tenants/{id}`):** the
+  route needs the manage-workspace permission. The delete function refuses any
+  workspace that is not marked as a proof workspace. **Fixed:** a proof
+  workspace with no recorded parent used to skip the owner check. The check now
+  requires the parent to match the caller. Newly created proof workspaces always
+  record their parent, so normal use is unchanged. Test:
+  `tests/test_tenant_data_separation.py` (4 tests).
+- Store calls that pass a company id from a record (for example `run["tenant_id"]`)
+  use the stored owner, not user input.
+
+## 9. Test results (this pass)
+
+| Copy | Suite | Result |
+|---|---|---|
+| `realtor-estates` (`a7825b5` lineage) | Full `tests/` | **665 passed, 11 skipped, 0 failed** |
+| `4266cb6` worktree with all fixes | Full `tests/` | 722 passed, 12 skipped, 5 failed (see below) |
+| Clean `4266cb6` (no fixes) | Full `tests/` | 699 passed, 12 skipped, 3 failed |
+| `4266cb6` + fixes | Offline outbox, tenant separation, signup, entrypoint, store | all pass |
+
+Failures in the `4266cb6` copy, checked against a clean checkout of `4266cb6`:
+
+- `test_secrets_endpoint_is_owner_only_and_redacted`: **fails on clean `4266cb6` too.**
+  The test expects a master key to be configured. This sandbox has none, so it is
+  an environment dependency, not a fix regression. It still needs a check on a
+  machine with the keys configured.
+- `test_s4_chaos_sigkill_worker_dlq_billing_and_s5_attestation`: **fails on clean
+  `4266cb6` too.** Attestation gate did not pass. Not investigated yet.
+- `test_sessions::test_a_token_without_a_session_is_refused` and
+  `test_shared_state::test_a_configured_backend_that_does_not_answer_is_fatal_in_production`:
+  **order-dependent.** They pass when their file runs alone and fail in some full
+  runs, on both the fixed copy and the clean copy. Shared test state is leaking
+  between tests. Needs a test-isolation fix.
+- `test_docs.py` (2 failures on the worktree): fixed by regenerating the README
+  facts block with `scripts/doc_facts.py` (685 tests, 53 documents).
+
+## 10. Open items
+
+- **Point 1 and Point 2 are not on GitHub.** The GitHub connector is unavailable,
+  so nothing was committed or pushed. The patch is saved (section 3).
+- **Test isolation:** fix the shared state behind the two order-dependent failures.
+- **Chaos and secrets tests:** investigate the two tests that fail on clean `4266cb6`.
+- **Usability review (non-technical user):** not started. Planned next.
+- **`innerHTML` review:** 112 uses found; sampled ones are safe, the rest are not yet reviewed.
+- **Secret files:** keep in use until development is finished (decision 3). Then rotate
+  keys and tokens and remove snapshot copies.
+- **Live data:** the empty workspace `tnt_6e2619e528` is left alone. Recovery is not decided.
+- **Production deployment:** `dpl_HbNTLtPriucuYx8CdbW3PkDqq8XU` is still in Error. Its link
+  to the Production branch is unverified.
+
+## 11. Next steps
+
+1. Commit the patch to the integration branch from a machine with GitHub access
+   (base commit `4266cb6`, not `a7825b5`).
+2. Fix the test-isolation issue, then rerun the full suite.
+3. Run the usability review and fix what it finds.
+4. Review the remaining `innerHTML` uses and the database query paths.

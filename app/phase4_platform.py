@@ -757,7 +757,7 @@ def destroy_disposable_proof_tenant(store: Any, ptid: str, *, caller_tid: str = 
         raise LookupError("Proof workspace not found.")
     if not target.get("is_proof_tenant"):
         raise PermissionError("REFUSED_NON_PROOF_TENANT: Real workspaces cannot be destroyed by proof teardown.")
-    if caller_tid and target.get("parent_tenant_id") and target.get("parent_tenant_id") != caller_tid:
+    if caller_tid and target.get("parent_tenant_id") != caller_tid:
         raise PermissionError("CROSS_TENANT_PROOF_TEARDOWN_DENIED")
 
     removed_rows = 0

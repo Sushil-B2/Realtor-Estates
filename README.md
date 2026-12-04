@@ -144,7 +144,7 @@ Full threat model, crypto choices and 5-year horizon: **[docs/05-TECH-SPEC-2026-
 
 `README.md` → `docs/01-PRD.md` → `docs/02-ARCHITECTURE.md` → `docs/05-TECH-SPEC-2026-2031.md` → `docs/06-AI-AGENT-SPEC.md` → `docs/08-REDLINE-REDTEAM.md` → `docs/07-COMPLIANCE.md` → `docs/03-DATA-MODEL.md` → `docs/04-API-AND-WEBHOOKS.md` → `docs/09-ROADMAP-AND-ECONOMICS.md` → `docs/10-RESEARCH-SOURCES.md` → `docs/11-SECRETS-MANAGEMENT.md` → `docs/12-NEON-BACKEND.md` → `docs/13-SECURITY-AUDIT-2026-11.md` → `docs/14-SECURITY-AUDIT-PASS2-2026-11.md` → `docs/15-NEON-FUNCTION-PROPERTY-PHOTOS.md` → `docs/16-NEON-FUNCTIONS-SCHEDULE-AND-WEBHOOK.md` → `docs/17-SECRET-HANDLING.md` → `docs/18-MARKET-RESEARCH-REAL-ESTATE-CRM.md` → `docs/19-PORTAL-INGESTION.md` → `docs/20-CHANNEL-PARTNERS.md` → `docs/21-INVENTORY-AND-BLOCKING.md` → `docs/22-PROPERTY-TAXONOMY.md` → `docs/23-AUTOMATION-RUNTIME.md` → `docs/24-MONEY.md` → `docs/25-PROPERTY-IMAGES.md` → `docs/26-DEMO-HYGIENE.md` → `docs/27-TWO-FACTOR.md` → `docs/28-SESSIONS.md` → `docs/29-USAGE.md` → `docs/30-KMS-ENVELOPE.md` → `docs/31-SHARED-STATE.md` → `docs/32-POSTGRES-GATE.md` → `docs/33-CREDENTIAL-REQUESTS.md` → `docs/34-STEP-UP.md` → `docs/35-SECURITY-FOLLOWUPS.md` → `docs/36-NEON-CLOUD-PROOFS.md` → `docs/37-STORAGE-AND-REALTIME.md` → `docs/38-CHANNELS-AUTH-AND-VAULT.md` → `docs/39-UNIVERSAL-CONNECTOR-FABRIC.md` → `docs/40-COMPLIANCE-RELIABILITY-AND-BILLING.md` → `docs/41-AI-GOVERNANCE-AND-OBSERVABILITY.md` → `docs/42-FINANCE-CONSENT-MANAGER-AND-A2A.md` → `docs/43-BUYER-PORTAL-INBOUND-VOICE-OFFLINE-PWA-EXCHANGE-AND-DEPLOY.md` → `docs/44-ADS-AUTOPILOT-MACRO-UPLOAD-SECURITY-AND-PORTAL-UX.md` → `docs/45-PHASE4-PLATFORM-AND-VERTICAL-POLISH.md` → `docs/46-GOVT-REVENUE-EREGISTRATION-LOAN-MUTATION-AND-TRUST-PACK.md` → `docs/47-ZERO-TRUST-SECURITY-HARDENING-F01-F10.md` → `docs/48-MCP-OPENAPI-OAUTH2-PKCE-AND-MULTI-LANGUAGE-SDKS.md` → `docs/49-WHITE-LABEL-AGENCY-VISUAL-DAG-CALENDAR-DELIVERABILITY.md` → `docs/50-STATELESS-OTLP-OBSERVABILITY-OIDC-SSO-AND-SA11Y-GATE.md` → `docs/51-ZERO-SECRET-LEAKAGE-PLAYBOOK.md` → `docs/52-SIMPLE-NAVIGATION-TODAY-QUEUE-AND-PLAIN-LANGUAGE.md`
 
-Latest audit and fix log (2026-12-04): `docs/52-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`.
+Latest audit and fix log (2026-12-04): `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`.
 Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 
 ---
@@ -165,8 +165,8 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 |---|---|---|
 | API routes | `app/api.py` | **311** |
 | Collections | `app/store.py` | **33** |
-| Test functions | `tests/` (56 files) | **681** |
-| Test cases collected | `pytest --collect-only` | **731** |
+| Test functions | `tests/` (57 files) | **685** |
+| Test cases collected | `pytest --collect-only` | **735** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |

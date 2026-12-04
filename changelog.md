@@ -1,3 +1,19 @@
+## 1.41.1 — 2026-12-04 (Audit pass: tenant separation, doc numbering, release gate)
+
+Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`. Local only: nothing pushed,
+deployed, or changed in the live database.
+
+- **Proof-workspace delete:** a caller can now only remove proof workspaces recorded
+  under its own workspace. Previously a proof workspace with no recorded parent skipped
+  the owner check. Test: `tests/test_tenant_data_separation.py` (4 passed).
+- **Doc numbering:** the audit log moved to `docs/53` because `docs/52` is the
+  simple-navigation doc.
+- **Tests:** offline queue (6), signup, store consistency, entrypoint, and
+  tenant separation pass. Full suite: 722 passed, 12 skipped; 5 failures, two of which
+  also fail on clean `4266cb6` (secrets endpoint needs a master key; s4 chaos gate). Two
+  more are order-dependent (`test_sessions`, `test_shared_state`).
+- **Size:** 98.2 MiB of 128.0 MiB and 618 of 10,000 files (snapshot rules, 2026-12-04).
+
 ## 1.41.0 — 2026-11-30 (Simple navigation: eight hubs, a Today queue, plain language and accessibility)
 
 Makes the CRM usable by a new, non-technical person without a guide
@@ -47,7 +63,7 @@ changelog entry:
 
 ## 1.39.1 — 2026-12-04 (Consolidated audit fixes: signup workspace save, offline queue scope, docs)
 
-See `docs/52-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`.
+See `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md` (the log was numbered 52 here first; 52 is taken by the simple-navigation doc).
 
 - **Signup workspace save:** new workspaces are saved through the database layer,
   not kept only in memory. Regression tests pass.
