@@ -1,3 +1,13 @@
+## 1.41.2 — 2026-12-06 (Today page: one count for "Reply now")
+
+Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`, section 12. Local only.
+
+- **Count fix:** the "Reply now" heading showed 16 while the sidebar badge and the
+  "to reply" chip showed 11. The heading added overdue to-dos to the count of people
+  to reply to. It now counts people only, and overdue to-dos have their own
+  "Overdue to-dos" section. Test: `tests/test_today_counts.py` (4 tests, runs the
+  shipped dashboard code in Node).
+
 ## 1.41.1 — 2026-12-04 (Audit pass: tenant separation, doc numbering, release gate)
 
 Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`. Local only: nothing pushed,

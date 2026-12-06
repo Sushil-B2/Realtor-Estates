@@ -76,16 +76,20 @@ RE.views.dashboard = async () => {
 
   const sections = [
     tqSection({
-      id: 'tq-reply', tone: 'red', title: 'Reply now', count: lateTotal + lateTasks.length, more: 'sla',
+      id: 'tq-reply', tone: 'red', title: 'Reply now', count: lateTotal, more: 'sla',
       empty: 'Nobody is waiting too long. Nice work.',
       rows: [
         ...late.slice(0, 5).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
           why: where(`Waiting ${waitedFor(u.sla.overdue_sec)} too long`, u.source, u.city),
           btn: 'Reply now', btnAct: 'open-lead', btnId: u.id, primary: true })),
-        ...lateTasks.slice(0, 3).map((t) => tqRow({ openAct: t.contact_id ? 'open-lead' : '', openId: t.contact_id || '',
-          name: t.title, why: `To-do was due ${timeAgo(t.due_at)}`, btn: 'Done', btnAct: 'complete-task', btnId: t.id })),
       ],
     }),
+    lateTasks.length ? tqSection({
+      id: 'tq-overdue', tone: 'red', title: 'Overdue to-dos', count: lateTasks.length,
+      empty: '',
+      rows: lateTasks.slice(0, 5).map((t) => tqRow({ openAct: t.contact_id ? 'open-lead' : '', openId: t.contact_id || '',
+        name: t.title, why: `To-do was due ${timeAgo(t.due_at)}`, btn: 'Done', btnAct: 'complete-task', btnId: t.id })),
+    }) : '',
     (tq.missed_calls || []).length ? tqSection({
       id: 'tq-missed', tone: 'red', title: 'Missed calls', count: tq.missed_count || 0,
       empty: '',

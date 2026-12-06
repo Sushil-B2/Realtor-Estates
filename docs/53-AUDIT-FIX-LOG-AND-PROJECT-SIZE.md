@@ -247,3 +247,27 @@ Failures in the `4266cb6` copy, checked against a clean checkout of `4266cb6`:
 2. Fix the test-isolation issue, then rerun the full suite.
 3. Run the usability review and fix what it finds.
 4. Review the remaining `innerHTML` uses and the database query paths.
+
+## 12. Today page counts and the Preview sign-in (2026-12-06, version 1.41.2)
+
+**Preview status.** The integration Preview `dpl_5EpN2DtCZRx69gcbDgdnRw9117vc` (commit
+`df4e2ee`) is READY. The owner dashboard loads on the branch URL. The earlier 503
+`PREVIEW_NOT_CONFIGURED` came from the Redis setting, which had to be a `rediss://`
+address with the Upstash password included, set for Preview only. The value is kept in
+Vercel and is not written in this repository.
+
+**Count mismatch (fixed).** On the Today page the "Reply now" heading showed 16 while
+the sidebar badge (`sla.overdue`) and the "to reply" chip showed 11. Cause: the heading
+added overdue to-dos to the count of overdue people. Fix: the heading counts people
+only; overdue to-dos sit in an "Overdue to-dos" section with their own count. The
+regression test (`tests/test_today_counts.py`) reproduces 16 on the old code and 11 on
+the new code.
+
+**Demo sign-in buttons (kept for now).** The sign-in page shows Owner, Manager and Sales
+agent demo buttons. They stay while the project is in development and testing. **Remove
+them before the first real production deployment** (a checklist item for that move).
+
+**Still open after this pass**
+- Commit 1.41.2 to the integration branch from the Codespace (patch `0004`).
+- Run the full suite once more; the last full run was on `df4e2ee` (3 known failures).
+- Production (`main`) is untouched. Merging to `main` needs approval.
