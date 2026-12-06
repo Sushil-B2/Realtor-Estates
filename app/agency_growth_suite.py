@@ -157,6 +157,7 @@ def provision_subaccount(
     slug_base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:28] or "subaccount"
     child_tenant = {
         "id": child_tid,
+        "tenant_id": child_tid,  # 1.41.9: scoped writes match on this field
         "name": name,
         "slug": f"{slug_base}-{child_tid[-4:]}",
         "plan": str(body.get("plan") or "growth")[:24],
@@ -206,6 +207,8 @@ def provision_subaccount(
 
 
 def list_subaccounts(store: Store, parent_tid: str) -> list[dict[str, Any]]:
+    from . import subaccount_control as sc
+    at = int(time.time())
     rows = []
     for t in store.db["tenants"]:
         if t.get("parent_agency_tenant_id") == parent_tid:
@@ -217,6 +220,12 @@ def list_subaccounts(store: Store, parent_tid: str) -> list[dict[str, Any]]:
                 "region": t.get("region"),
                 "created_at": t.get("created_at"),
                 "snapshots_applied": int(t.get("snapshots_applied") or 0),
+                # 1.41.9: what the parent needs to act on
+                "suspended": bool(t.get("suspended")),
+                "suspended_reason": t.get("suspended_reason", ""),
+                "billing_paid_until": int(t.get("billing_paid_until") or 0),
+                "billing_state": sc.billing_state(t, at),
+                "block_reason": sc.block_reason(t, "owner", at),
             })
     return rows
 

@@ -118,13 +118,17 @@ def test_turning_on_a_business_that_is_not_suspended_is_refused(owner):
 
 
 def test_suspend_screen_names_the_business_and_the_people():
-    """1.41.6: the screen says which business, who will be signed out, and asks for the
-    business name before anything changes (heuristics: status visibility, error prevention)."""
+    """1.41.6 wording, now for sub-accounts (1.41.9). The owner's own business has no suspend
+    button on this screen: the user's rule is that suspension applies to sub-accounts only.
+    The screen says who gets locked out and asks for the sub-account name before anything changes."""
     js = (ROOT / "web" / "js" / "views-platform.js").read_text(encoding="utf-8")
-    assert "Suspend ${esc(tenant.name" in js
-    assert "affectedNames" in js and "affectedList.length" in js
-    assert "Type the business name to confirm" in js
-    assert "typed_name" in js
+    assert "function subaccountsCard" in js
+    assert "Sub-accounts you provide the CRM to" in js
+    assert "Type the sub-account name to confirm" in js
+    assert "Everyone in <b>${esc(name)}</b> will be" in js
+    assert "data-act=\"suspend-business-open\"" not in js     # no own-business suspend button
+    assert "form:suspend-business" not in js
+    assert "typed_name: payload.typed_name" in js
 
 
 def test_every_targeted_step_up_names_its_target(owner):

@@ -963,14 +963,10 @@ RE.views.owner = async () => {
   if (me.user.role !== 'owner') {
     return { title: 'Owner controls', crumb: 'restricted', html: `<div class="card card-pad"><h2>Owner access required</h2><p class="muted small">Only the owner can open this page.</p></div>` };
   }
-  const [tenant, users, audit] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit')]);
+  const [tenant, users, audit, subs] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
+    api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] }))]);
+  const subList = (subs && subs.subaccounts) || [];
   const flags = tenant.features || {};
-  // 1.41.6: name the business and the people it affects, before any button is pressed.
-  const teamList = (users && users.users) || [];
-  const ownersList = teamList.filter((u) => u.role === 'owner');
-  const affectedList = teamList.filter((u) => u.role !== 'owner' && u.active !== false);
-  const roleWords = (r) => String(r || '').replace(/_/g, ' ');
-  const affectedNames = affectedList.map((u) => `${esc(u.name)} (${esc(roleWords(u.role))})`).join(', ');
   return {
     title: 'Owner controls',
     crumb: 'full system control · every change is audit-logged',
@@ -986,18 +982,7 @@ RE.views.owner = async () => {
     ${tenant.kill_switch ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
-    ${tenant.suspended ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px" role="status">
-      <b style="color:var(--danger)">${esc(tenant.name || 'This business')} is suspended.</b>
-      <div class="small" style="margin-top:4px">Reason: ${esc(tenant.suspended_reason || 'none given')}. Team members other than owners cannot sign in until you turn it back on.</div>
-      <div style="margin-top:10px"><button class="btn primary" data-act="unsuspend-business">Turn ${esc(tenant.name || 'the business')} back on</button></div></div>` : `<section class="card card-pad" style="margin-bottom:14px;border-color:#f6cdc9" aria-labelledby="suspend-h">
-      <h2 id="suspend-h" style="margin:0 0 8px">Suspend ${esc(tenant.name || 'this business')}</h2>
-      <p class="small" style="margin:0 0 6px"><b>What happens when you suspend it:</b></p>
-      <ul class="plain-list small" style="margin:0 0 12px">
-        <li><b>${affectedList.length}</b> team member${affectedList.length === 1 ? '' : 's'} (not owners) will be signed out and cannot sign in${affectedList.length ? `: ${affectedNames}` : ''}.</li>
-        <li><b>${ownersList.length}</b> owner${ownersList.length === 1 ? '' : 's'} keep${ownersList.length === 1 ? 's' : ''} full access, so you can turn it back on.</li>
-        <li>Nothing is deleted. Turning it back on gives everyone their access again.</li>
-      </ul>
-      <button class="btn danger" data-act="suspend-business-open" data-name="${esc(tenant.name || 'this business')}">Suspend ${esc(tenant.name || 'this business')}…</button></section>`}
+    ${subaccountsCard(subList)}
 
     <div style="display:grid;gap:14px;margin-bottom:14px">
       <div class="card">
@@ -1147,18 +1132,64 @@ RE.actions['toggle-feature'] = async (el) => {
   } catch (_) {}
 };
 
-// Opens a confirmation that names the business and the people affected, and asks for the
-// business name to be typed (error prevention). Nothing changes until the form is sent.
-RE.actions['suspend-business-open'] = async (el) => {
-  const name = (el && el.dataset && el.dataset.name) || 'this business';
+// 1.41.9: the providing business controls its sub-accounts. A sub-account pays the provider.
+// Its team is locked if a payment is more than 7 days late. The provider can also suspend one
+// at any time. Nothing is deleted; turning it back on restores access.
+function subaccountsCard(subs) {
+  const when = (ts, opts) => (ts ? fmtDate(ts, opts) : '');
+  const dateOpts = { day: 'numeric', month: 'short', year: 'numeric' };
+  const rows = subs.map((s) => {
+    const chip = s.suspended
+      ? '<span class="chip red">Suspended by you</span>'
+      : s.block_reason === 'BILLING_OVERDUE' ? '<span class="chip red">Locked: payment over 7 days late</span>'
+      : s.billing_state === 'grace' ? '<span class="chip amber">Payment late: 7-day grace</span>'
+      : s.billing_state === 'not_set' ? '<span class="chip grey">No payment date yet</span>'
+      : '<span class="chip green">Paid</span>';
+    const until = s.billing_paid_until ? `Paid until ${when(s.billing_paid_until, dateOpts)}` : 'Record the first payment to set a date';
+    const reason = s.suspended_reason ? ` · Reason: ${esc(s.suspended_reason)}` : '';
+    const action = s.suspended
+      ? `<button class="btn primary" data-act="sub-unsuspend" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Turn back on</button>`
+      : `<button class="btn danger" data-act="sub-suspend-open" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Suspend…</button>`;
+    return `<li style="padding:12px 0;border-bottom:1px solid var(--line)">
+      <div><b>${esc(s.name)}</b> ${chip}</div>
+      <div class="small muted">${esc(until)}${reason}</div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-act="sub-pay" data-id="${esc(s.tenant_id)}">Record payment (+1 month)</button>${action}
+      </div></li>`;
+  }).join('');
+  return `<section class="card card-pad" style="margin-bottom:14px" aria-labelledby="sub-h">
+    <h2 id="sub-h" style="margin:0 0 6px">Sub-accounts you provide the CRM to</h2>
+    <p class="small muted" style="margin:0 0 10px">Each one pays you. If a payment is more than 7 days late, its team is locked out until you record a payment. You can also suspend one at any time.</p>
+    ${subs.length ? `<ul class="plain-list" style="margin:0">${rows}</ul>` : '<p class="small muted">No sub-accounts yet.</p>'}
+  </section>`;
+}
+
+RE.actions['sub-pay'] = async (el) => {
+  try {
+    const r = await api(`/api/v1/agency/subaccounts/${encodeURIComponent(el.dataset.id)}/payments`, { method: 'POST', body: { months: 1 } });
+    toast(`Payment recorded. Paid until ${fmtDate(r.billing_paid_until, { day: 'numeric', month: 'short', year: 'numeric' })}.`);
+    route();
+  } catch (_) {}
+};
+
+RE.actions['sub-unsuspend'] = async (el) => {
+  try {
+    await api(`/api/v1/agency/subaccounts/${encodeURIComponent(el.dataset.id)}/unsuspend`, { method: 'POST', body: {} });
+    toast(`${el.dataset.name} is back on.`);
+    route();
+  } catch (_) {}
+};
+
+RE.actions['sub-suspend-open'] = (el) => {
+  const name = el.dataset.name || 'this sub-account';
   modal({
     title: `Suspend ${name}?`,
-    body: `<form data-form="suspend-business" data-name="${esc(name)}" class="stack-form">
-      <p>Team members other than owners will be <b>signed out straight away</b> and cannot sign in until you turn ${esc(name)} back on.</p>
-      <div class="field"><label for="sus-reason">Why are you suspending it? (at least 10 characters)</label>
-        <textarea class="input" id="sus-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
-      <div class="field"><label for="sus-name">Type the business name to confirm: <b>${esc(name)}</b></label>
-        <input class="input" id="sus-name" name="typed_name" autocomplete="off" required></div>
+    body: `<form data-form="sub-suspend" data-id="${esc(el.dataset.id)}" data-name="${esc(name)}" class="stack-form">
+      <p>Everyone in <b>${esc(name)}</b> will be <b>signed out and locked out</b> until you turn it back on. Their data stays safe.</p>
+      <div class="field"><label for="sub-reason">Why? (at least 10 characters)</label>
+        <textarea class="input" id="sub-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
+      <div class="field"><label for="sub-typed">Type the sub-account name to confirm: <b>${esc(name)}</b></label>
+        <input class="input" id="sub-typed" name="typed_name" autocomplete="off" required></div>
       <div class="modal-actions">
         <button type="button" class="btn" data-act="close-modal">Keep it on</button>
         <button type="submit" class="btn danger">Suspend ${esc(name)}</button>
@@ -1166,27 +1197,13 @@ RE.actions['suspend-business-open'] = async (el) => {
   });
 };
 
-RE.actions['form:suspend-business'] = async (payload, form) => {
-  const name = form.dataset.name || '';
-  const typed = String(payload.typed_name || '').trim();
-  const reason = String(payload.reason || '').trim();
-  if (reason.length < 10) { toast('Write why you are suspending it (at least 10 characters).', 'err'); return; }
-  if (typed.toLowerCase() !== name.trim().toLowerCase()) {
-    toast(`Type the business name exactly: ${name}`, 'err');
-    return;
-  }
+RE.actions['form:sub-suspend'] = async (payload, form) => {
   try {
-    await api('/api/v1/tenant/suspend', { method: 'POST', body: { reason } });
+    await api(`/api/v1/agency/subaccounts/${encodeURIComponent(form.dataset.id)}/suspend`, {
+      method: 'POST', body: { reason: payload.reason, typed_name: payload.typed_name },
+    });
     closeModal();
-    toast(`${name} is suspended. Team members other than owners are signed out.`, 'err');
-    route();
-  } catch (_) {}
-};
-
-RE.actions['unsuspend-business'] = async () => {
-  try {
-    await api('/api/v1/tenant/unsuspend', { method: 'POST', body: {} });
-    toast('Business is back on.', 'ok');
+    toast(`${form.dataset.name} is suspended.`, 'err');
     route();
   } catch (_) {}
 };

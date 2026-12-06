@@ -1,3 +1,18 @@
+## 1.41.9 — 2026-12-06 (Sub-accounts: suspend for non-payment, 7-day grace)
+
+- New: Team & billing lists the sub-accounts you provide the CRM to. Record a payment (+1 month), suspend
+  with a reason and the sub-account's name typed, or turn it back on. Only the parent owner can do this.
+- Rules: 7 days after the paid-until date is grace; after that the sub-account is locked for everyone inside.
+  A suspension is kept with its reason and can be undone. The owner's own account is not affected.
+- New routes `POST /api/v1/agency/subaccounts/{tid}/suspend`, `/unsuspend`, `/payments`. Sign-in and every
+  request check the lock. `GET /api/v1/agency/subaccounts` returns billing and lock fields.
+- Fix: suspend and payment writes to a sub-account did nothing and still reported success (sub-account
+  records had no `tenant_id`). New records get it; old ones are healed on first write; a failed save now errors.
+- Removed: the own-business suspend card from Team & billing. The old API route is still present (see docs/53 §19).
+- Not yet: per-business Razorpay keys and automatic payment capture.
+- Tests: `tests/test_subaccount_control.py` (15). Updated `tests/test_business_suspend.py`, `tests/test_stepup.py`.
+- Design and open items: `docs/53` section 19.
+
 ## 1.41.8 — 2026-12-06 (Today page: each person chooses their cards and order)
 
 - New: "Customise" on Today. Hide, show, and reorder the seven cards; "Put back the standard layout" undoes it.

@@ -1018,6 +1018,8 @@ const STEPUP_LABELS = {
   payment_adjust: 'Adjust the usage ledger',
   lead_delete: 'Move a lead to Deleted leads',
   suspend_business: 'Suspend or turn back on the whole business',
+  subaccount_suspend: 'Suspend a sub-account',
+  subaccount_unsuspend: 'Turn a sub-account back on',
 };
 
 function promptStepUp(err) {

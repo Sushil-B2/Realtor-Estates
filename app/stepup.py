@@ -67,6 +67,8 @@ ACTIONS = {
     "payment_adjust": {"label": "Adjust a workspace's usage ledger", "ttl": TICKET_TTL},
     "lead_delete": {"label": "Move a lead to Deleted leads", "ttl": TICKET_TTL},
     "suspend_business": {"label": "Suspend or turn back on the whole business", "ttl": TICKET_TTL},
+    "subaccount_suspend": {"label": "Suspend a sub-account", "ttl": TICKET_TTL},
+    "subaccount_unsuspend": {"label": "Turn a sub-account back on", "ttl": TICKET_TTL},
 }
 
 

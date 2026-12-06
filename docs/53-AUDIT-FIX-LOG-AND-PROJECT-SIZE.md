@@ -540,3 +540,58 @@ Tests: `tests/test_lead_delete.py` (14 now, incl. the regression), `tests/test_b
 - Social connections (d): guided setup with keys or secrets. YouTube upload needs Google's sign-in
   consent, because an API key alone cannot upload a video. Instagram and Facebook publishing needs
   Meta app setup and permission review. These steps depend on accounts the owner controls.
+
+## 19. Sub-account suspension for non-payment (version 1.41.9, 2026-12-06) — build step (b)
+
+**What the owner asked for:** the parent owner (the business that provides the CRM to partners, brokers
+or builders) can suspend a sub-account that does not pay. Not their own business. A sub-account has
+7 days after its due date before it is locked. The suspension is kept with its reason and can be undone.
+
+**Rules as built (`app/subaccount_control.py`):**
+- **Paid:** today is on or before the paid-until date.
+- **Grace (warning only):** 1 to 7 days after the paid-until date. Nobody is locked out.
+- **Locked (`BILLING_OVERDUE`):** more than 7 days after the paid-until date. Everyone inside is locked,
+  owners included, because the parent decides. Nothing is deleted. Recording a payment unlocks it.
+- **Suspended by the parent (`BUSINESS_SUSPENDED`):** the parent's owner suspends it. Everyone inside is
+  locked. Only the parent's owner can turn it back on. A payment does not turn it back on by itself.
+- **No payment date yet:** not locked for non-payment. The first recorded payment sets the date.
+- **Own business:** unchanged from 1.41.5. Owners keep access. The owner's own account cannot be
+  suspended from the sub-account screen.
+- The lock is checked on every request, so no scheduled job is needed. Sign-in is refused at once; an
+  open session stops at its next request.
+
+**Routes (owner of the parent business only; a manager gets 403):**
+- `POST /api/v1/agency/subaccounts/{tid}/suspend`: reason of 10+ characters (400), the sub-account's
+  exact name typed (422 `TYPED_NAME_MISMATCH`), fresh confirmation step-up `subaccount_suspend` (423).
+  Already suspended: 409. Another business's sub-account, or the parent itself: 404.
+- `POST /api/v1/agency/subaccounts/{tid}/unsuspend`: fresh confirmation `subaccount_unsuspend` (423).
+  Not suspended: 409.
+- `POST /api/v1/agency/subaccounts/{tid}/payments`: `{"months": 1..12}` extends the paid-until date from
+  the later of today and the current date. Records who paid and when, in the audit log.
+- `GET /api/v1/agency/subaccounts` now also returns `suspended`, `suspended_reason`,
+  `billing_paid_until`, `billing_state` and `block_reason`.
+
+**Screen:** Team & billing now has a "Sub-accounts you provide the CRM to" list. Each row shows the status
+(Paid, Payment late: 7-day grace, Locked, Suspended by you, No payment date yet), the paid-until date,
+and buttons to record a payment, suspend, or turn back on. The suspend form asks for a reason and the
+sub-account's name. The old own-business suspend card is removed from this screen.
+
+**A bug the tests caught, and the fix:** sub-account records were created without a `tenant_id` field.
+The store matches scoped writes on that field, so the suspend and payment writes changed nothing and
+still reported success. New sub-accounts now get the field at creation. Existing ones are healed on the
+first write by `_save_subaccount`, which also returns an error (500 `SAVE_FAILED`) if no row was saved.
+
+**Not built yet (next, in this order):**
+- Razorpay keys per business: the owner enters the key ID, key secret and webhook secret in the app, sees
+  the webhook address, and gets plain steps. The webhook must check each business's own signature.
+  Today the code uses one platform-wide key and one webhook secret.
+- Automatic payment capture: Razorpay payments recording the paid-until date. Until then, payments are
+  recorded by hand with "Record payment".
+- The older route `POST /api/v1/tenant/suspend` (own business, 1.41.5) still exists in the API and its
+  tests still pass. The screen no longer offers it. Removing the route needs the owner's decision.
+
+**Tests:** `tests/test_subaccount_control.py` (15): roles, 404 for other businesses, new sub-account not
+locked, payment dates, month range, reason / typed name / confirmation, suspend and turn-back-on end to
+end, a suspend confirmation not usable to turn back on, a payment not lifting a suspension, and the
+7-day rule checked directly. Updated: `tests/test_business_suspend.py` (screen wording), `tests/test_stepup.py`
+(13 gated actions).

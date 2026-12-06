@@ -48,6 +48,7 @@ from . import stepup
 from .stepup import SPENT
 from . import audit_retention as aud_ret
 from . import meters as ut
+from . import subaccount_control
 from . import kms as kms_ctl
 from . import shared_state as shared
 from . import partners as cpm
@@ -501,10 +502,10 @@ def auth_login(ctx: Ctx) -> dict:
     # Suspended business (1.41.5): members other than owners get no session at all.
     # Owners are let through so the business can always reverse the suspension.
     susp_tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == u["tenant_id"]), {})
-    if susp_tenant.get("suspended") and u.get("role") != "owner":
-        ctx.store.audit(u["tenant_id"], email, "auth.login_blocked_suspended", u["id"], {"ip": ctx.client_ip})
-        raise ApiError(403, "BUSINESS_SUSPENDED",
-                       "This business is suspended. Ask the owner to turn it back on.")
+    block = subaccount_control.block_reason(susp_tenant, u.get("role", ""), now())
+    if block:
+        ctx.store.audit(u["tenant_id"], email, "auth.login_blocked", u["id"], {"ip": ctx.client_ip, "reason": block})
+        raise ApiError(403, block, subaccount_control.block_message(block))
     # A verified authenticator changes the shape of a login: the password is only
     # half of it. No session is issued here — a short-lived challenge is, which the
     # second step exchanges for one (docs/27).
@@ -9154,6 +9155,97 @@ def agency_rebilling_get(ctx: Ctx) -> dict:
     return {"ok": True, **ags_mod.compute_agency_rebilling(ctx.store, ctx.tid)}
 
 
+def _own_subaccount(ctx: Ctx) -> dict:
+    """The sub-account named in the path, if it belongs to this business. Otherwise 404."""
+    tid = ctx.params["tid"]
+    child = next((t for t in ctx.store.db["tenants"]
+                  if t["id"] == tid and t.get("parent_agency_tenant_id") == ctx.tid), None)
+    if not child:
+        raise ApiError(404, "NOT_FOUND", "Sub-account not found under this business.")
+    return child
+
+
+def _save_subaccount(ctx: Ctx, child_id: str, patch: dict) -> dict:
+    """Write to a sub-account's own tenant record and fail loudly if nothing was saved.
+
+    Sub-account records created before 1.41.9 have no tenant_id field, and the store
+    matches scoped writes on it, so a plain update would silently change nothing.
+    This sets the field first (healing the record), then saves, and raises if no row matched.
+    """
+    with ctx.store.lock:
+        row = next((r for r in ctx.store.db["tenants"] if r.get("id") == child_id), None)
+        if row is not None and row.get("tenant_id") != child_id:
+            row["tenant_id"] = child_id
+    saved = ctx.store.update("tenants", child_id, child_id, {**patch, "tenant_id": child_id})
+    if saved is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not save the change. Try again.")
+    return saved
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/suspend", min_role="owner")
+def agency_subaccount_suspend(ctx: Ctx) -> dict:
+    """Owner of the providing business: suspend a sub-account (1.41.9, docs/53 section 19).
+    Everyone inside it is stopped at once. Needs a reason, the sub-account's exact name,
+    and a fresh confirmation for that one sub-account."""
+    child = _own_subaccount(ctx)
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why you are suspending it (at least 10 characters).")
+    typed = str(ctx.body.get("typed_name") or "").strip().lower()
+    if typed != str(child.get("name") or "").strip().lower():
+        raise ApiError(422, "TYPED_NAME_MISMATCH", f"Type the sub-account name exactly: {child.get('name')}")
+    if child.get("suspended"):
+        raise ApiError(409, "ALREADY_SUSPENDED", "This sub-account is already suspended.")
+    ctx.require_step_up("subaccount_suspend", child["id"])
+    at = now()
+    _save_subaccount(ctx, child["id"], {
+        "suspended": True, "suspended_by_parent": True, "suspended_reason": reason,
+        "suspended_by": ctx.user.get("email", ""), "suspended_at": at,
+    })
+    ctx.audit("subaccount.suspended", child["id"], {"name": child.get("name", ""), "reason": reason})
+    ctx.store.audit(child["id"], ctx.user.get("email", ""), "business.suspended_by_provider", child["id"],
+                    {"reason": reason})
+    return {"suspended": True, "tenant_id": child["id"], "suspended_at": at}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/unsuspend", min_role="owner")
+def agency_subaccount_unsuspend(ctx: Ctx) -> dict:
+    child = _own_subaccount(ctx)
+    if not child.get("suspended"):
+        raise ApiError(409, "NOT_SUSPENDED", "This sub-account is not suspended.")
+    ctx.require_step_up("subaccount_unsuspend", child["id"])
+    _save_subaccount(ctx, child["id"], {
+        "suspended": False, "suspended_by_parent": False, "suspended_reason": "",
+        "suspended_by": "", "suspended_at": 0,
+    })
+    ctx.audit("subaccount.unsuspended", child["id"], {"name": child.get("name", "")})
+    ctx.store.audit(child["id"], ctx.user.get("email", ""), "business.unsuspended_by_provider", child["id"], {})
+    return {"suspended": False, "tenant_id": child["id"]}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/payments", min_role="owner")
+def agency_subaccount_payment(ctx: Ctx) -> dict:
+    """Record a payment for a sub-account: extends its paid-until date by whole months.
+    Until a payment gateway is connected for the business, the owner records it here.
+    Recording a payment does not lift a suspension: that is a separate, deliberate step."""
+    child = _own_subaccount(ctx)
+    try:
+        months = int(ctx.body.get("months") or 0)
+    except (TypeError, ValueError):
+        months = 0
+    if not 1 <= months <= 12:
+        raise ApiError(422, "VALIDATION_FAILED", "months must be a whole number from 1 to 12.")
+    at = now()
+    until = subaccount_control.extend_paid_until(child, months, at)
+    _save_subaccount(ctx, child["id"], {
+        "billing_paid_until": until, "billing_last_payment_at": at, "billing_last_payment_months": months,
+    })
+    ctx.audit("subaccount.payment_recorded", child["id"], {"months": months, "paid_until": until})
+    child = {**child, "billing_paid_until": until}
+    return {"tenant_id": child["id"], "billing_paid_until": until,
+            "billing_state": subaccount_control.billing_state(child, at)}
+
+
 @route("POST", r"/api/v1/workflows/dag/validate", min_role="agent")
 def workflow_dag_validate(ctx: Ctx) -> dict:
     return _ags_call(ags_mod.validate_and_compile_workflow_dag, ctx.tenant, ctx.body or {})
@@ -9520,11 +9612,12 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
             return 403, {"error": {"code": "ACCOUNT_DISABLED", "message": "Account deactivated.", "trace_id": nid("trc")}}, {}
         # Suspended business (1.41.5): staff sessions stop at once. Sign-out still works,
         # and owners keep access so they can reverse it.
-        if ctx.user.get("role") != "owner" and path != "/api/v1/auth/logout":
+        if path != "/api/v1/auth/logout":
             _tenant_row = next((t for t in store.db["tenants"] if t["id"] == ctx.user.get("tenant_id")), {})
-            if _tenant_row.get("suspended"):
-                return 403, {"error": {"code": "BUSINESS_SUSPENDED",
-                                       "message": "This business is suspended. Ask the owner to turn it back on.",
+            _block = subaccount_control.block_reason(_tenant_row, ctx.user.get("role", ""), now())
+            if _block:
+                return 403, {"error": {"code": _block,
+                                       "message": subaccount_control.block_message(_block),
                                        "trace_id": nid("trc")}}, {}
         sid = claims.get("sid", "")
         if not sid:
