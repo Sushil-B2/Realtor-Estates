@@ -483,8 +483,10 @@ Owner testing in the browser (screenshots `image-37` to `image-39`) found three 
 
 **B. The bin keeps a deleted lead for 15 days (was 60).**
 - `LEAD_RESTORE_DAYS = 15`. Every screen, the guide (`docs/55`) and the tests say 15.
-- Leads already in the bin with a longer window keep their stored `purge_after` date, so they are
-  not shortened silently. Say so if you want them shortened too.
+- Leads already in the bin under the old 60-day rule are also limited to 15 days from their
+  deletion date (owner decision, 1.41.7). This is code, not a database rewrite: `_bin_until` takes
+  the earlier of the stored date and deleted date + 15 days. The Deleted leads list and the purge use
+  the same rule, so the date shown is the date the lead is removed.
 - Old entries (1.41.3, section 14) are kept as written. This section supersedes the 60-day figure.
 
 **C. After delete the lead leaves Contacts and goes to the bin.**

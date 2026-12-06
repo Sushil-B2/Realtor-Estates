@@ -1,3 +1,10 @@
+## 1.41.7 — 2026-12-06 (Bin: 15 days applies to leads deleted before the change)
+
+- Leads already in the bin under the old 60-day rule now leave 15 days after deletion, not later
+  (`_bin_until`). The Deleted leads list shows the same date the purge uses. No database rewrite.
+- Tests: `test_a_lead_binned_under_the_old_sixty_day_rule_follows_the_fifteen_day_bin`,
+  `test_bin_date_for_an_old_entry_is_fifteen_days_after_deletion`.
+
 ## 1.41.6 — 2026-12-06 (Owner feedback: delete confirmation fixed, 15-day bin, clearer suspend card)
 
 - Fix: deleting a lead failed with "That confirmation was for a different record". The 423 now

@@ -232,3 +232,25 @@ def test_the_confirmation_names_the_lead_it_is_for(owner):
     assert status == 200, body
     assert owner.call("GET", f"/api/v1/contacts/{cid}")[0] == 404
     assert any(r["id"] == cid for r in owner.call("GET", "/api/v1/leads/deleted")[1]["leads"])
+
+
+def test_a_lead_binned_under_the_old_sixty_day_rule_follows_the_fifteen_day_bin():
+    """1.41.7: a lead deleted before the change kept its 60-day purge date. The bin now
+    removes it 15 days after deletion, so one binned 16 days ago goes now."""
+    now = api.now()
+    store = _Store({"contacts_archive": [
+        _lead("old60", deleted_at=now - 16 * DAY, purge_after=now + 44 * DAY),
+        _lead("recent", deleted_at=now - 2 * DAY, purge_after=now + 58 * DAY),
+    ]})
+    ctx = _Ctx(store)
+    assert api._purge_expired_leads(ctx) == 1
+    ids = [r["id"] for r in store.all("contacts_archive", "tnt_t")]
+    assert ids == ["recent"]
+
+
+def test_bin_date_for_an_old_entry_is_fifteen_days_after_deletion():
+    now_s = api.now()
+    row = {"deleted_at": now_s - 2 * DAY, "purge_after": now_s + 58 * DAY}
+    assert api._bin_until(row) == now_s - 2 * DAY + 15 * DAY
+    fresh = {"deleted_at": now_s, "purge_after": now_s + 15 * DAY}
+    assert api._bin_until(fresh) == now_s + 15 * DAY

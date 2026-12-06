@@ -1929,11 +1929,23 @@ _ARCHIVE_ONLY_FIELDS = ("deleted_at", "deleted_by", "delete_reason", "purge_afte
 _CLOSED_DEAL_STAGES = ("won", "lost")
 
 
+def _bin_until(row: dict) -> int:
+    """When a binned lead is removed for good. The bin is 15 days (1.41.7 applies this to
+    leads deleted under the old 60-day rule too): the earlier of the stored date and
+    deleted_at + LEAD_RESTORE_DAYS. Nothing is rewritten in the database."""
+    stored = int(row.get("purge_after") or 0)
+    deleted = int(row.get("deleted_at") or 0)
+    if not deleted:
+        return stored
+    cap = deleted + LEAD_RESTORE_DAYS * 86400
+    return min(stored, cap) if stored else cap
+
+
 def _purge_expired_leads(ctx: Ctx) -> int:
     """Permanently remove archived leads whose 15-day restore window has ended."""
     t = now()
     expired = [r for r in ctx.store.all("contacts_archive", ctx.tid)
-               if int(r.get("purge_after") or 0) and int(r["purge_after"]) <= t]
+               if _bin_until(r) and _bin_until(r) <= t]
     for r in expired:
         ctx.store.remove("contacts_archive", ctx.tid, r["id"])
     if expired:
@@ -1980,7 +1992,7 @@ def contacts_archive_list(ctx: Ctx) -> dict:
     rows = sorted(ctx.store.all("contacts_archive", ctx.tid), key=lambda r: -int(r.get("deleted_at") or 0))
     return {"leads": [{**out_contact(r, ctx), "deleted_at": r.get("deleted_at"),
                        "deleted_by": r.get("deleted_by"), "delete_reason": r.get("delete_reason"),
-                       "restore_until": r.get("purge_after")} for r in rows],
+                       "restore_until": _bin_until(r)} for r in rows],
             "restore_days": LEAD_RESTORE_DAYS}
 
 
