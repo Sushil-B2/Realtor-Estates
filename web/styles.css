@@ -1123,3 +1123,11 @@ html[data-theme="dark"] .btn.danger { background: #d32f2f; border-color: #d32f2f
 html[data-theme="dark"] .chip.red { color: #ff8a84; }
 html[data-theme="dark"] .chip.violet { color: #d0b8ff; }
 html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
+
+/* Deleted leads (1.41.3): owner and manager only. Plain, large targets. */
+.stack-form { display: grid; gap: 12px; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 6px; }
+.archive-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.archive-row { display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 12px 14px; border: 1px solid var(--line, #e3e6ea); border-radius: 10px; flex-wrap: wrap; }
+.archive-main { display: grid; gap: 4px; min-width: 0; }

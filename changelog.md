@@ -1,3 +1,22 @@
+## 1.41.3 — 2026-12-06 (Owner and manager can delete a lead; Deleted leads with 60-day restore)
+
+Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`, section 14. How-to: `docs/55-HOW-TO-USE-THE-CRM.md`.
+Local only: nothing pushed, deployed, or changed in any live database.
+
+- **Delete a lead (owner and manager only).** The drawer for a lead has "Delete this lead".
+  It asks for the typed word `DELETE` and a fresh confirmation (step-up, one lead, single use).
+  The server refuses a lead that still has an open deal (409 `LEAD_HAS_OPEN_DEAL`).
+  Agents, viewers and admins cannot delete. Test: `tests/test_lead_delete.py` (12 tests).
+- **Deleted leads.** New tab under Contacts, owner and manager only. Restore within 60 days.
+  After 60 days the lead is removed for good (checked whenever the list is opened).
+  Another workspace cannot see or restore it. A DPDP erasure still works on a deleted lead.
+  Front end: `tests/test_lead_delete_ui.py` (6 tests).
+- **Data:** new collection `contacts_archive` (no database migration; the store holds it in
+  the same table as other collections).
+- **Step-up:** new action `lead_delete` (10 gated actions now, was 9).
+- **Counts:** `docs/03` (34 collections), README and `docs/04`/`docs/09` (314 routes, 707 tests,
+  757 collected cases) follow the generated facts block.
+
 ## 1.41.2 — 2026-12-06 (Today page: one count for "Reply now")
 
 Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`, section 12. Local only.

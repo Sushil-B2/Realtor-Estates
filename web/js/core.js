@@ -598,6 +598,7 @@ const WORKSPACES = [
     tabs: [
       { id: 'leads', label: 'All contacts', icon: 'users', hint: 'Everyone who asked about a property.' },
       { id: 'sla', label: 'Need a reply', icon: 'clock', badge: 'sla', hint: 'New people waiting for their first reply.' },
+      { id: 'archive', label: 'Deleted leads', icon: 'trash', minRole: 'manager', hint: 'Leads you removed. Restore one within 60 days.' },
     ],
   },
   {
@@ -1015,6 +1016,7 @@ const STEPUP_LABELS = {
   secret_write: 'Write a deploy credential to this machine',
   demo_purge: 'Delete the rows a proof run wrote',
   payment_adjust: 'Adjust the usage ledger',
+  lead_delete: 'Move a lead to Deleted leads',
 };
 
 function promptStepUp(err) {

@@ -349,3 +349,64 @@ CRMs do, and the decisions needed before building.
   `/home/user/pending-work/fixes-2026-12-04-on-4266cb6.patch` (superseded by `patches/`),
   and `/home/user/workspace-recovery/local-postgres-private.tar.xz` (private DB archive;
   owner decision).
+
+## 14. Lead delete, Deleted leads, and decisions (version 1.41.3, 2026-12-06)
+
+**Owner decision (Point 1): yes.** Owner and manager can delete a lead, with a typed
+`DELETE`. For the rest, the choices below follow current industry practice (HighLevel,
+Salesforce and SaaS impersonation guidance, see section 13.2).
+
+### 14.1 What was built
+
+| Piece | Rule | Where |
+|---|---|---|
+| Permission `delete_lead` | owner and manager only; admin is deliberately excluded | `app/api.py` `can()` |
+| `DELETE /api/v1/contacts/{id}` | needs the typed word `DELETE` (400 `CONFIRM_REQUIRED`) | `app/api.py` `contacts_delete` |
+| Step-up `lead_delete` | one lead, single use, checked after the typed word | `app/stepup.py`, `web/js/core.js` labels |
+| Open-deal guard | 409 `LEAD_HAS_OPEN_DEAL` until the deal is won or lost | `contacts_delete` |
+| Archive | moves the lead to `contacts_archive` with `deleted_at`, `deleted_by`, `delete_reason`, `purge_after` (+60 days). Archive copy written first, active copy removed second | `contacts_delete` |
+| `GET /api/v1/leads/deleted` | lists archived leads (owner and manager); purges expired ones | `contacts_archive_list` |
+| `POST /api/v1/leads/deleted/{id}/restore` | back to contacts; 409 if already active; 404 after 60 days | `contacts_restore` |
+| Erasure (DPDP) | an archived lead is brought back for the erasure, then erased as usual | `contacts_erase` |
+| Front end | drawer section "Delete this lead" (manager and up), tab "Deleted leads" (manager and up) | `web/js/views-ops.js`, `web/js/core.js`, `web/styles.css` |
+
+Route note: the list lives at `/api/v1/leads/deleted`, not under `/contacts/`. Routes are
+matched in order, and `/contacts/{id}` would otherwise capture the word `archive`.
+
+### 14.2 Tests
+
+- `tests/test_lead_delete.py`: 12 tests (role refusals, typed word, step-up, delete and restore,
+  second restore refused, tenant isolation, erasure on a deleted lead, open-deal block,
+  closed-deal allowed, purge window, 60-day constant).
+- `tests/test_lead_delete_ui.py`: 6 static checks on the shipped JS.
+- `tests/test_stepup.py`: gated-action count is now 10.
+
+### 14.3 Known limits (to fix in a later pass)
+
+- Messages and to-dos that belong to a deleted lead stay in the database until the lead is
+  purged. The lead's name then shows as missing in those places. A later pass will hide them
+  with the lead.
+- Purge runs when the Deleted leads list is opened, or when a restore is attempted. It is not
+  yet a scheduled job. A scheduler should be added before go-live.
+
+### 14.4 Plan for the rest (best practice, decided by the assistant unless you change it)
+
+| Item | Decision | Status |
+|---|---|---|
+| Suspend a whole business | Owner only. New state `suspended` blocks every sign-in and API call for that workspace. Reason required. Reversible. Confirmed with step-up. The existing agent pause is kept as it is. | Next build |
+| Impersonate a user | Owner only. Reason required. 30-minute session that cannot be extended. Visible banner on every page. During impersonation: no password, MFA, payment, role or data export, and no deletion. Every action logged in a separate stream. The user is told afterwards. | Next build |
+| Forgot password | Single-use link, 30 minutes, token stored as a hash, same reply for every email address. Suspended or revoked accounts cannot use it; the owner must approve. Needs one email provider. Recommended: Amazon SES (Mumbai region). | Waiting for your choice of email provider |
+| Customisation | Each user chooses home page, menu order and which tabs show. Hidden tabs stay reachable from search. The server still enforces roles. | After impersonation |
+| How-to guide | `docs/55` is the first version. In-app help page comes with the customisation build. | Started |
+| Usability test | A person who has never used the CRM follows `docs/55`. Steps and time are recorded here. | After builds |
+
+### 14.5 Size (2026-12-06, after 1.41.3)
+
+Limits in force: 124.1 MB / 128.0 MB and 614 / 10,000 files.
+
+Snapshot-rule measure after 1.41.3 (`find` with the snapshot exclusions):
+- before cleanup: 624 files (over the 614-file target)
+- cleanup: removed the 28 default Git hook templates (`.git/hooks/*.sample`) in
+  `realtor-estates/.git` and `realtor-estates-website/.git`. Git does not run them; they hold
+  no history, no refs and no objects. Nothing else was deleted.
+- after cleanup: 596 files, 104,237,880 bytes (99.4 MiB)

@@ -165,6 +165,27 @@ function kpiCard(label, value, delta, spark, meta, color) {
 }
 
 /* --------------------------------- leads --------------------------------- */
+RE.views.archive = async () => {
+  const d = await api('/api/v1/leads/deleted', { fresh: true });
+  const rows = (d.leads || []).map((c) => `
+    <li class="archive-row">
+      <div class="archive-main">
+        <b>${esc(c.name)}</b>
+        <div class="muted">Deleted ${timeAgo(c.deleted_at)}${c.deleted_by ? ' by ' + esc(c.deleted_by) : ''}${c.delete_reason ? ' · Reason: ' + esc(c.delete_reason) : ''}</div>
+        <div class="muted">Restore until ${esc(fmtDate(c.restore_until, { day: 'numeric', month: 'short', year: 'numeric' }))}</div>
+      </div>
+      <button type="button" class="btn sm primary" data-act="restore-lead" data-id="${esc(c.id)}">${icon('refresh')}<span>Restore</span></button>
+    </li>`).join('');
+  return {
+    title: 'Deleted leads',
+    crumb: '',
+    html: `<div class="card card-pad">
+      ${rows ? `<ul class="archive-list">${rows}</ul>`
+        : '<p class="muted">Nothing here. A lead you delete stays for 60 days, then it is removed for good.</p>'}
+    </div>`,
+  };
+};
+
 RE.views.leads = async () => {
   const [res, tenant] = await Promise.all([api('/api/v1/contacts?limit=200'), api('/api/v1/tenant')]);
   RE.state.contacts = res.contacts;
@@ -905,7 +926,11 @@ Object.assign(RE.actions, {
           <details class="more-info"><summary>Practice tools</summary><div class="more-body">
             <p class="muted">A pretend AI call to hear how it would sound. No real call is made.</p>
             <button type="button" class="btn sm" data-act="quick-call" data-id="${esc(c.id)}">${icon('phone')}Try a practice AI call</button>
-          </div></details>`,
+          </div></details>
+          ${roleAllows('manager') ? `<details class="more-info"><summary>Delete this lead</summary><div class="more-body">
+            <p class="muted">This moves the lead out of your pipeline. You can restore it for 60 days from Contacts, then Deleted leads. A lead that still has an open deal cannot be deleted.</p>
+            <button type="button" class="btn sm danger" data-act="delete-lead" data-id="${esc(c.id)}">${icon('trash')}<span>Delete lead…</span></button>
+          </div></details>` : ''}`,
         foot: `<button type="button" class="btn" data-act="close-drawer">Close</button>`,
       });
     } catch (_) {}
@@ -1025,6 +1050,56 @@ Object.assign(RE.actions, {
       await api(`/api/v1/contacts/${encodeURIComponent(form.dataset.contact)}/note`, { method: 'POST', body: { text: payload.text } });
       toast('Note saved', 'ok');
       await RE.actions['open-lead']({ dataset: { id: form.dataset.contact } });
+    } catch (_) {}
+  },
+
+  async 'delete-lead'(el) {
+    const id = el.dataset.id;
+    if (!id) return;
+    const name = (RE.state.currentLead && RE.state.currentLead.name) || 'this lead';
+    modal({
+      title: 'Delete this lead?',
+      body: `<form data-form="delete-lead" data-contact="${esc(id)}" class="stack-form">
+        <p>You are about to move <b>${esc(name)}</b> to Deleted leads.</p>
+        <ul class="plain-list">
+          <li>It leaves your pipeline and reminders straight away.</li>
+          <li>You can restore it for 60 days.</li>
+          <li>After 60 days it is removed for good.</li>
+        </ul>
+        <div class="field"><label for="del-reason">Why? (optional)</label>
+          <input class="input" id="del-reason" name="reason" maxlength="240"></div>
+        <div class="field"><label for="del-confirm">Type <b>DELETE</b> to confirm</label>
+          <input class="input" id="del-confirm" name="confirm" autocomplete="off" required></div>
+        <div class="modal-actions">
+          <button type="button" class="btn" data-act="close-modal">Keep lead</button>
+          <button type="submit" class="btn danger">${icon('trash')}<span>Delete lead</span></button>
+        </div>
+      </form>`,
+    });
+  },
+
+  'form:delete-lead': async (payload, form) => {
+    const id = form.dataset.contact;
+    if (String(payload.confirm || '').trim() !== 'DELETE') {
+      toast('Type DELETE in capital letters to confirm.', 'err');
+      return;
+    }
+    try {
+      await api('/api/v1/contacts/' + encodeURIComponent(id), {
+        method: 'DELETE', body: { confirm: 'DELETE', reason: payload.reason || '' },
+      });
+      closeModal();
+      closeDrawer();
+      toast('Lead moved to Deleted leads. Restore it within 60 days.', 'ok');
+      location.hash = '#/archive';
+    } catch (_) {}
+  },
+
+  async 'restore-lead'(el) {
+    try {
+      await api('/api/v1/leads/deleted/' + encodeURIComponent(el.dataset.id) + '/restore', { method: 'POST' });
+      toast('Lead restored to your contacts.', 'ok');
+      refreshView();
     } catch (_) {}
   },
 

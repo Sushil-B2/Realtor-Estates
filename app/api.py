@@ -155,6 +155,9 @@ class Ctx:
             "decide_learning": r in ("owner", "admin", "manager"),
             "run_redline": r in ("owner", "admin"),
             "kill_switch": r == "owner",
+            # Deleting a lead moves it out of the pipeline. Owner and manager only
+            # (the admin role is deliberately not included).
+            "delete_lead": r in ("owner", "manager"),
             # channel partners: approving a claim binds the firm to pay a
             # commission, so it is a manager decision; paying one is not.
             "approve_cp": r in ("owner", "admin", "manager"),
@@ -1865,6 +1868,84 @@ def contacts_patch(ctx: Ctx) -> dict:
                 ctx.store.update("deals", ctx.tid, d["id"], {"stage": patch["stage"]})
     ctx.audit("contact.updated", cid, {"fields": list(patch)})
     return {"contact": out_contact(updated, ctx)}
+
+
+LEAD_RESTORE_DAYS = 60
+_ARCHIVE_ONLY_FIELDS = ("deleted_at", "deleted_by", "delete_reason", "purge_after")
+_CLOSED_DEAL_STAGES = ("won", "lost")
+
+
+def _purge_expired_leads(ctx: Ctx) -> int:
+    """Permanently remove archived leads whose 60-day restore window has ended."""
+    t = now()
+    expired = [r for r in ctx.store.all("contacts_archive", ctx.tid)
+               if int(r.get("purge_after") or 0) and int(r["purge_after"]) <= t]
+    for r in expired:
+        ctx.store.remove("contacts_archive", ctx.tid, r["id"])
+    if expired:
+        ctx.audit("contact.purged", "", {"count": len(expired)})
+    return len(expired)
+
+
+@route("DELETE", r"/api/v1/contacts/(?P<cid>[\w]+)")
+def contacts_delete(ctx: Ctx) -> dict:
+    """Move a lead to Deleted leads. Restorable for 60 days, then removed for good."""
+    ctx.require("delete_lead")
+    cid = ctx.params["cid"]
+    if str(ctx.body.get("confirm", "")).strip() != "DELETE":
+        raise ApiError(400, "CONFIRM_REQUIRED", "Type DELETE in the box to confirm.")
+    contact = ctx.store.get("contacts", ctx.tid, cid)
+    if not contact:
+        raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+    # Re-confirm with a fresh password/second factor, for this lead only (single use).
+    ctx.require_step_up("lead_delete", cid)
+    open_deals = [d for d in ctx.store.all("deals", ctx.tid)
+                  if d.get("contact_id") == cid and d.get("stage") not in _CLOSED_DEAL_STAGES]
+    if open_deals:
+        raise ApiError(409, "LEAD_HAS_OPEN_DEAL",
+                       "This lead still has an open deal. Mark the deal won or lost first, "
+                       "then delete the lead.")
+    t = now()
+    archived = {**contact, "deleted_at": t,
+                "deleted_by": ctx.user.get("email", "owner"),
+                "delete_reason": ctx.body_str("reason", 240),
+                "purge_after": t + LEAD_RESTORE_DAYS * 86400}
+    # Insert the archive copy before removing the active one: a crash in between
+    # leaves a duplicate, never a lost lead.
+    ctx.store.insert("contacts_archive", ctx.tid, archived)
+    ctx.store.remove("contacts", ctx.tid, cid)
+    ctx.audit("contact.deleted", cid, {"reason": archived["delete_reason"],
+                                       "restore_days": LEAD_RESTORE_DAYS})
+    return {"deleted": cid, "restore_until": archived["purge_after"]}
+
+
+@route("GET", r"/api/v1/leads/deleted")
+def contacts_archive_list(ctx: Ctx) -> dict:
+    ctx.require("delete_lead")
+    _purge_expired_leads(ctx)
+    rows = sorted(ctx.store.all("contacts_archive", ctx.tid), key=lambda r: -int(r.get("deleted_at") or 0))
+    return {"leads": [{**out_contact(r, ctx), "deleted_at": r.get("deleted_at"),
+                       "deleted_by": r.get("deleted_by"), "delete_reason": r.get("delete_reason"),
+                       "restore_until": r.get("purge_after")} for r in rows],
+            "restore_days": LEAD_RESTORE_DAYS}
+
+
+@route("POST", r"/api/v1/leads/deleted/(?P<cid>[\w]+)/restore")
+def contacts_restore(ctx: Ctx) -> dict:
+    ctx.require("delete_lead")
+    cid = ctx.params["cid"]
+    _purge_expired_leads(ctx)
+    row = ctx.store.get("contacts_archive", ctx.tid, cid)
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "This lead is not in Deleted leads (it may have been removed after 60 days).")
+    if ctx.store.get("contacts", ctx.tid, cid):
+        raise ApiError(409, "ALREADY_ACTIVE", "This lead is already in your contacts.")
+    restored = {k: v for k, v in row.items() if k not in _ARCHIVE_ONLY_FIELDS}
+    restored["last_activity_at"] = now()
+    ctx.store.insert("contacts", ctx.tid, restored)
+    ctx.store.remove("contacts_archive", ctx.tid, cid)
+    ctx.audit("contact.restored", cid)
+    return {"contact": out_contact(restored, ctx)}
 
 
 @route("POST", r"/api/v1/contacts/(?P<cid>[\w]+)/consent")
@@ -6661,6 +6742,14 @@ def contacts_erase(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     cid = ctx.params["cid"]
     reason = ctx.body_str("reason", 240) or "DPDP §8(5) data-principal erasure request"
+    # A lead in Deleted leads is still a data principal: bring it back for the erasure
+    # (the erased stub then stays in contacts, as for any erased lead).
+    if not ctx.store.get("contacts", ctx.tid, cid):
+        held = ctx.store.get("contacts_archive", ctx.tid, cid)
+        if held:
+            back = {k: v for k, v in held.items() if k not in _ARCHIVE_ONLY_FIELDS}
+            ctx.store.insert("contacts", ctx.tid, back)
+            ctx.store.remove("contacts_archive", ctx.tid, cid)
     try:
         cert = comp_mod.erase_contact(
             ctx.store,

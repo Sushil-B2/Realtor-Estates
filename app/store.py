@@ -40,6 +40,7 @@ COLLECTIONS = [
     "tenants",
     "users",
     "contacts",
+    "contacts_archive",
     "deals",
     "properties",
     "conversations",

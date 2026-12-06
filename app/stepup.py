@@ -65,6 +65,7 @@ ACTIONS = {
     "secret_write": {"label": "Write a CLI credential (Neon API key)", "ttl": TICKET_TTL},
     "demo_purge": {"label": "Delete rows from the demo workspace", "ttl": TICKET_TTL},
     "payment_adjust": {"label": "Adjust a workspace's usage ledger", "ttl": TICKET_TTL},
+    "lead_delete": {"label": "Move a lead to Deleted leads", "ttl": TICKET_TTL},
 }
 
 

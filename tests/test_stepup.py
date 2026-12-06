@@ -129,7 +129,7 @@ def test_a_password_only_account_gets_the_shorter_ticket():
 
 def test_every_gated_action_is_named_and_described():
     """A gate with an unhelpful message is a support ticket; each action has a label."""
-    assert len(stepup.ACTIONS) == 9
+    assert len(stepup.ACTIONS) == 10  # 1.41.3 added lead_delete
     for name, meta in stepup.ACTIONS.items():
         assert meta["label"] and len(meta["label"]) > 10, name
         assert meta["ttl"] > 0
