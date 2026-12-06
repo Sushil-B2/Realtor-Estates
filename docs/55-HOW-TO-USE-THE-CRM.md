@@ -1,142 +1,148 @@
 # How to use the Realtor Estates CRM
 
-Written for a new team member with no training. Each step names the exact button or tab you
-will see. Version 1.41.3. Where a step needs a role, it says so.
+Written for a new team member with no training. Each journey is one page. Button and menu
+names below are the names you will see on the screen. Version 1.41.3.
 
-If something goes wrong, ask your **owner** first. The owner can reset access and see the
-activity log for your workspace.
+If something is unclear, ask your **owner**. Every label here was checked against the app
+code in `web/js/`. If the app changes, update this page in the same change.
 
 ---
 
-## 1. Sign in
+## Journey 1: Sign in
 
 1. Open the web address your owner gave you.
-2. Type your **work email** and **password**.
+2. Type your **work email** and your **password**.
 3. Press **Sign in**.
-4. If your workspace asks for a second check, open your authenticator app and type the 6-digit
-   code.
+4. If the app asks for a second check, type the 6-digit code from your authenticator app.
 
-Forgot your password? Ask your owner. A password reset link by email is planned (see section 9).
+Forgot your password? Ask your owner for help. An email reset link is planned but not yet
+available.
 
 ---
 
-## 2. Find your way around
+## Journey 2: Find your way around
 
-The left menu has eight areas, in the order of a working day:
+The left menu has these areas, from top to bottom:
 
-| Area | What you do there |
+| Menu item | What it is for |
 |---|---|
-| **Today** | Start here. Shows who needs you now. |
+| **Today** | Start here. Who needs you now. |
 | **Messages** | Chats with buyers. |
 | **Contacts** | Every lead and buyer. |
-| **Deals** | The sale pipeline (the deal board). |
-| **Properties** | Plots, flats and sites you sell. |
-| **Marketing** | Campaigns and website pages. |
-| **Reports** | Numbers for your business. |
-| **Settings** | Your team, connections and workspace settings. |
+| **Deals** | Sales in progress. The **Deal board** is the main view. |
+| **Properties** | Your projects. **Plots & flats** shows each unit's colour. |
+| **Marketing** | Website and forms, ads, social posts, partners, research. |
+| **Reports** | **Overview** and **Forecast**. |
+| **Settings** | **My account** for everyone. Other items appear only for some roles. |
 
-Some areas or tabs are hidden if your role does not need them. That is on purpose.
+Items you cannot use do not appear in your menu. This is on purpose.
 
 ---
 
-## 3. Start your day on Today
+## Journey 3: Start your day on Today
 
-1. Open **Today**.
-2. Read the top line: how many people need a reply, visits today, hot leads and waiting deals.
-3. Work down the list:
-   - **Reply now**: people who have waited too long. Press **Reply now**.
+1. Click **Today** in the menu. It opens **My day**.
+2. Work down the sections in this order:
+   - **Reply now**: people waiting too long for an answer. Press **Reply now** on a row to open them.
    - **Overdue to-dos**: tasks past their date. Press **Done** when finished.
-   - **New leads**: people to reply to first.
-   - **Site visits today** and **Deals waiting for you**.
-4. To add a lead, press **New lead** (top right).
+   - **New leads**: people who have not had a first reply.
+   - **Site visits today** (or **Next site visits**).
+   - **Hot leads**.
+   - **Deals waiting for you**.
+   - **To-do**: later tasks.
+3. To see everything in a section, press **See all** at the right of its heading.
+
+The numbers next to each heading are counts. **Reply now** and **New leads** each count
+their own people; the menu badge shows the same number as **Reply now**.
 
 ---
 
-## 4. Work with a lead
+## Journey 4: Work with a lead
 
-1. Go to **Contacts** → **All contacts** (or press a name on Today).
-2. Press the lead's name. A panel opens on the right.
-3. Use the big buttons:
-   - **I called**: logs a call you made.
-   - **Message**: opens the chat.
-   - **Book visit**: books a site visit.
-   - **Move step**: moves the lead to the next stage.
-4. Under the buttons:
-   - **They said yes / They said stop**: records the buyer's consent to be contacted. Do not
-     contact a buyer who has not said yes.
-   - **Add a note**: type it and press **Save**.
-   - **History**: what happened and who did it.
+1. Click **Contacts**, then **All contacts**. (Or press a name on **Today**.)
+2. Press the lead's name. Details open in a panel.
+3. Use the buttons in the panel:
+   - **WhatsApp**, **Voice note** or **Email** to reach them.
+   - **Write with AI** to draft a message. It is available only when the lead has agreed to be
+     contacted.
+   - **Open contact** from a deal to go to the person.
+4. Scroll the panel to see the history of messages and notes.
+
+Do not contact a buyer who has not agreed to be contacted.
 
 ---
 
-## 5. Move a deal forward
+## Journey 5: Move a deal forward
 
-1. Go to **Deals** → **Deal board**.
-2. Drag a card to the next column, or open the deal and press **Move step**.
-3. Some steps need a document first (for example, a site visit before negotiation). The screen
-   tells you which document is missing.
+1. Click **Deals**. The **Deal board** opens.
+2. Drag a card to the next column. The board hint says: "Drag a card, or pick a step, to move a
+   deal forward."
+3. To book a visit, open the **Book a site visit** dialog. Pick the buyer, the property, the date
+   and time, then save.
 
 ---
 
-## 6. Delete a lead (owner and manager only)
+## Journey 6: Delete a lead (owner and manager only)
 
-Use this only for a duplicate, a wrong entry, or a lead that asked to be removed.
+Use this only for a duplicate, a wrong entry, or a lead who asked to be removed.
 
 1. Open the lead (**Contacts** → press the name).
-2. Scroll to **Delete this lead** and open it.
-3. Press **Delete lead…**.
-4. Read the box. You can add a reason (optional).
-5. Type the word **DELETE** in capitals in the box.
-6. Press **Delete lead**. You may be asked to confirm it is you (password or authenticator code).
+2. In the panel, open **Delete this lead**.
+3. Press **Delete lead…**. A box opens and says what will happen.
+4. Optional: type a reason in **Why? (optional)**.
+5. Type **DELETE** in capital letters in **Type DELETE to confirm**.
+6. Press **Delete lead**. To cancel, press **Keep lead**.
+7. If the app asks you to confirm it is you, follow the prompt.
 
 Rules:
-- You cannot delete a lead that still has an **open deal**. Mark the deal **won** or **lost**
-  first.
+- A lead that still has an **open deal** cannot be deleted. Mark the deal **won** or **lost** first.
 - The lead leaves your pipeline and reminders straight away.
+- Agents, viewers and admins do not see the delete option.
 
 ---
 
-## 7. Restore a deleted lead (owner and manager only)
+## Journey 7: Restore a deleted lead (owner and manager only)
 
-1. Go to **Contacts** → **Deleted leads**.
-2. Find the lead. It shows who deleted it, when, and the last day you can restore it.
+1. Click **Contacts**, then **Deleted leads**.
+2. Find the lead. It shows **Restore until** and a date.
 3. Press **Restore**.
 
-After **60 days** the lead is removed for good. It cannot be restored after that.
+After **60 days** the lead is removed for good and cannot be restored.
 
 ---
 
-## 8. Who can do what
+## Journey 8: Who sees what
 
-| Role | Can do |
+Menu items and buttons depend on your role. The server enforces this on every request, not
+only on the screen.
+
+| Role | Examples of what is available |
 |---|---|
-| **Viewer** | Look at leads, deals and reports. Cannot change anything. |
-| **Agent** | Add and update leads, messages, visits and deals. Cannot see full phone numbers or emails. |
-| **Manager** | Everything an agent does, plus full contact details, approvals, and **deleting and restoring leads**. |
-| **Admin** | Manages people and connections. Cannot delete leads. |
-| **Owner** | Everything, including billing, pausing the agents, and the owner controls. |
+| Viewer, Agent | Today, Messages, Contacts, Deals, Properties, My account. |
+| Manager | All of the above, plus **Approvals**, **Deleted leads**, **AI helpers**, **Automations**, and deleting and restoring leads. |
+| Admin | All of the above, plus **Connections** and **Security**. Admin cannot delete leads. |
+| Owner | All of the above, plus **Team & billing**. |
 
-The server checks every action. Hiding a button is not the only protection.
+If an item you need is missing, ask your owner.
 
 ---
 
-## 9. Coming next (not in this version)
+## Coming next (not yet in the app)
 
-These are planned and documented in `docs/53` section 13 and 14. They are **not** available yet:
+These are planned and recorded in `docs/53`, section 14. Do not look for them yet:
 
-- Forgot password: a reset link by email. Until then, the owner resets it.
-- Owner suspends a whole business (blocks everyone from signing in, reversible).
+- Forgot password, with an email reset link.
+- Owner suspends a whole business (blocks sign-in for everyone, reversible).
 - Owner "view as a user" to fix a problem, with a reason, a 30-minute limit and a visible banner.
-- Your own menu order and home page.
-- Full guide for partners, payments and connections.
+- Choosing your own home page, menu order and tabs.
+- A built-in guide inside the app (this page is the first version).
 
 ---
 
-## 10. Words you will see
+## Words you will see
 
-- **Lead** (or **contact**): a person who asked about a property.
+- **Lead** or **contact**: a person who asked about a property.
 - **Deal**: a sale in progress.
-- **Stage**: the step a deal or lead is at.
-- **Consent**: the buyer's yes to being contacted.
-- **Step-up**: a second confirmation for an important action.
-- **Restore window**: the 60 days a deleted lead can be brought back.
+- **Stage** or **step**: where a deal or lead is now.
+- **Consent**: the buyer's agreement to be contacted.
+- **Restore until**: the last day a deleted lead can be brought back.
