@@ -504,3 +504,39 @@ error prevention).**
 - Test: `test_suspend_screen_names_the_business_and_the_people`.
 
 Tests: `tests/test_lead_delete.py` (14 now, incl. the regression), `tests/test_business_suspend.py` (10).
+
+## 18. Owner decisions and the build plan (version 1.41.8, 2026-12-06)
+
+**Owner decisions recorded (from the owner's reply):**
+1. Suspension model: the owner of a parent account (for example, the company that sells the white-label
+   CRM to a builder, broker or partner) suspends a sub-account when it does not pay. An owner does not
+   suspend their own business from their own screen.
+2. Non-payment: a sub-account is suspended **7 days after its due date** if it has not paid. Payments go
+   through a payment gateway. The CRM already receives Razorpay payment events (`/api/v1/webhooks/payments`),
+   so Razorpay is the expected gateway. This is to be confirmed.
+3. Build order: (a) Dashboard, (b) suspension change, (c) Messages and Marketing sub-tabs, with social
+   connections after them.
+4. Social connections must be complete for a non-technical person. The person pastes keys or secrets
+   they get from the platform into a guided screen. Each step shows where to click.
+5. "Studio" means YouTube video editing and upload per channel, and Meta Business Suite-style posting
+   for Instagram and Facebook (posts, reels, stories, feed updates and edits).
+
+**Done in 1.41.8 (step a, first part):**
+- Each person can hide, show, and reorder the seven Today cards (`PUT /api/v1/me/home-layout`).
+  The layout is saved on the person's own record and returned by `GET /api/v1/auth/me`.
+- Unknown card names, repeated cards and non-list values are refused (422).
+- "Put back the standard layout" is the undo.
+- Tests: `tests/test_home_layout.py` (9).
+
+**Not done yet (planned next, in this order):**
+- Dashboard (a), second part: predictive and forecast cards per person, built on the existing
+  Forecast numbers. Forecasts need history, so new workspaces will show "not enough data yet".
+- Suspension (b): the parent owner's Sub-accounts list with a suspend and turn-back-on control;
+  payment due dates; a 7-day grace period; automatic suspension after it. Removes the own-business card
+  from Team & billing. Needs the Razorpay confirmation.
+- Messages (c): sub-tabs for WhatsApp, Email, SMS, Calls and Social DMs.
+- Marketing (c): sub-tabs for Website & forms (connection details for a site hosted elsewhere, as for
+  the Nagpur site), and Social posts (one tab per platform).
+- Social connections (d): guided setup with keys or secrets. YouTube upload needs Google's sign-in
+  consent, because an API key alone cannot upload a video. Instagram and Facebook publishing needs
+  Meta app setup and permission review. These steps depend on accounts the owner controls.

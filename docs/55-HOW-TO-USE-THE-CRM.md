@@ -132,6 +132,18 @@ it is you. Nothing is deleted.
 
 ---
 
+## Journey 7c: Change what my Today page shows
+
+1. Click **Today** in the left menu.
+2. Click **Customise** at the top right.
+3. For each card, press **Hide** or **Show**. Use **Up** and **Down** to change the order.
+4. Press **Save my Home**.
+
+To go back to the standard page, open **Customise** and press **Put back the standard layout**.
+Only you see your layout. The numbers come from the same records you can already open.
+
+---
+
 ## Journey 8: Who sees what
 
 Menu items and buttons depend on your role. The server enforces this on every request, not

@@ -1279,6 +1279,40 @@ def auth_logout(ctx: Ctx) -> dict:
     return {"ok": True, "session_ended": bool(row) or neon_revoked}
 
 
+# 1.41.8: each person chooses what Today shows and in what order. This only changes
+# what is displayed. The numbers and rows come from the same role-checked endpoints,
+# so a viewer who saves a layout still sees only what their role allows.
+HOME_CARDS = ("tq-reply", "tq-overdue", "tq-missed", "tq-visits", "tq-hot", "tq-wait", "tq-todo")
+
+
+def _home_layout_of(user: dict) -> dict:
+    raw = user.get("home_layout") or {}
+    order = [c for c in (raw.get("order") or []) if c in HOME_CARDS]
+    order += [c for c in HOME_CARDS if c not in order]
+    hidden = [c for c in dict.fromkeys(raw.get("hidden") or []) if c in HOME_CARDS]
+    return {"order": order, "hidden": hidden}
+
+
+@route("PUT", r"/api/v1/me/home-layout")
+def me_home_layout_save(ctx: Ctx) -> dict:
+    body = ctx.body if isinstance(ctx.body, dict) else {}
+    order_in = body.get("order") or []
+    hidden_in = body.get("hidden") or []
+    if not isinstance(order_in, list) or not isinstance(hidden_in, list):
+        raise ApiError(422, "VALIDATION_FAILED", "order and hidden must be lists of card names.")
+    unknown = [c for c in list(order_in) + list(hidden_in) if c not in HOME_CARDS]
+    if unknown:
+        raise ApiError(422, "VALIDATION_FAILED", "Unknown Home card.",
+                       [{"unknown": [str(u)[:40] for u in unknown[:5]], "allowed": list(HOME_CARDS)}])
+    if len(set(order_in)) != len(order_in):
+        raise ApiError(422, "VALIDATION_FAILED", "A card can appear only once in the order.")
+    layout = {"order": _home_layout_of({"home_layout": {"order": order_in}})["order"],
+              "hidden": list(dict.fromkeys(hidden_in))}
+    ctx.store.update("users", ctx.tid, ctx.user["id"], {"home_layout": layout})
+    ctx.user["home_layout"] = layout
+    return {"home_layout": layout}
+
+
 @route("GET", r"/api/v1/auth/me")
 def auth_me(ctx: Ctx) -> dict:
     t = ctx.tenant
@@ -1290,6 +1324,7 @@ def auth_me(ctx: Ctx) -> dict:
             "role": ctx.user["role"],
             "mfa_enabled": bool(ctx.user.get("mfa_enrolled")),
             "mfa": _mfa_state(ctx.user, ctx.tenant),
+            "home_layout": _home_layout_of(ctx.user),
             "permissions": {
                 a: ctx.can(a)
                 for a in ("pii:read", "write", "manage_users", "manage_tenant", "decide_learning", "run_redline", "kill_switch")

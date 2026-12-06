@@ -51,6 +51,87 @@ function tqSection({ id, tone, title, count, rows, empty, more }) {
   </section>`;
 }
 
+/* 1.41.8: each person picks which Today cards they see and in what order. */
+const HOME_CARDS_DEFAULT = ['tq-reply', 'tq-overdue', 'tq-missed', 'tq-visits', 'tq-hot', 'tq-wait', 'tq-todo'];
+const HOME_CARD_NAMES = {
+  'tq-reply': 'Reply now', 'tq-overdue': 'Overdue to-dos', 'tq-missed': 'Missed calls',
+  'tq-visits': 'Site visits', 'tq-hot': 'Hot leads', 'tq-wait': 'Deals waiting for you', 'tq-todo': 'To-do',
+};
+let homeDraft = null;
+
+function homeLayout() {
+  const raw = ((RE.state.me || {}).user || {}).home_layout || {};
+  const order = (raw.order || []).filter((id) => HOME_CARDS_DEFAULT.includes(id));
+  HOME_CARDS_DEFAULT.forEach((id) => { if (!order.includes(id)) order.push(id); });
+  return { order, hidden: (raw.hidden || []).filter((id) => HOME_CARDS_DEFAULT.includes(id)) };
+}
+
+function homeDraftRows() {
+  return homeDraft.order.map((id, i) => {
+    const off = homeDraft.hidden.includes(id);
+    const name = esc(HOME_CARD_NAMES[id]);
+    return `<li style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+      <span style="flex:1"><b>${name}</b>${off ? ' <span class="chip xs">Hidden</span>' : ''}</span>
+      <button type="button" class="btn" data-act="home-move" data-id="${id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${name} up">Up</button>
+      <button type="button" class="btn" data-act="home-move" data-id="${id}" data-dir="1" ${i === homeDraft.order.length - 1 ? 'disabled' : ''} aria-label="Move ${name} down">Down</button>
+      <button type="button" class="btn" data-act="home-toggle" data-id="${id}">${off ? 'Show' : 'Hide'}</button>
+    </li>`;
+  }).join('');
+}
+
+function renderHomeDraft() {
+  const el = document.getElementById('home-draft-list');
+  if (el) el.innerHTML = homeDraftRows();
+}
+
+async function saveHome() {
+  try {
+    const res = await api('/api/v1/me/home-layout', { method: 'PUT', body: homeDraft });
+    if (RE.state.me && RE.state.me.user) RE.state.me.user.home_layout = res.home_layout;
+    closeModal();
+    toast('Your Home is saved.');
+    route();
+  } catch (_) {}
+}
+
+RE.actions['home-customise'] = () => {
+  homeDraft = homeLayout();
+  modal({
+    title: 'Customise your Home',
+    body: `<p class="small muted" style="margin-top:0">Choose what you see on Today and in what order. Only you see this. The numbers still come from the records you can already open.</p>
+      <ul id="home-draft-list" class="plain-list" style="margin:8px 0 12px">${homeDraftRows()}</ul>
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn" data-act="home-reset">Put back the standard layout</button>
+        <span><button type="button" class="btn" data-act="close-modal">Cancel</button>
+        <button type="button" class="btn primary" data-act="home-save">Save my Home</button></span>
+      </div>`,
+  });
+};
+
+RE.actions['home-move'] = (el) => {
+  const i = homeDraft.order.indexOf(el.dataset.id);
+  const j = i + Number(el.dataset.dir);
+  if (i < 0 || j < 0 || j >= homeDraft.order.length) return;
+  [homeDraft.order[i], homeDraft.order[j]] = [homeDraft.order[j], homeDraft.order[i]];
+  renderHomeDraft();
+};
+
+RE.actions['home-toggle'] = (el) => {
+  const id = el.dataset.id;
+  homeDraft.hidden = homeDraft.hidden.includes(id)
+    ? homeDraft.hidden.filter((x) => x !== id)
+    : [...homeDraft.hidden, id];
+  renderHomeDraft();
+};
+
+RE.actions['home-save'] = async () => { await saveHome(); };
+
+// The undo for a customised Home: back to the standard order with every card shown.
+RE.actions['home-reset'] = async () => {
+  homeDraft = { order: [...HOME_CARDS_DEFAULT], hidden: [] };
+  await saveHome();
+};
+
 RE.views.dashboard = async () => {
   const b = await api('/api/v1/bootstrap?include=today');
   applyBootstrapState(b);
@@ -132,6 +213,13 @@ RE.views.dashboard = async () => {
     }),
   ];
 
+  // Order and hide by the person's saved layout. Empty optional cards ('') are dropped.
+  const layout = homeLayout();
+  const idOf = (html) => { const m = /id="(tq-[a-z]+)"/.exec(html || ''); return m ? m[1] : ''; };
+  const shownSections = layout.order
+    .filter((id) => !layout.hidden.includes(id))
+    .map((id) => sections.find((s) => idOf(s) === id))
+    .filter(Boolean);
   const nothing = !toReply && !lateTasks.length && !visitsToday.length && !(tq.hot_count) && !(tq.waiting_count) && !(tq.missed_count) && !laterTasks.length;
   const chip = (target, tone, n, text) => `<button type="button" class="tq-chip" data-act="scroll-to" data-target="${target}"><span class="tdot ${tone}" aria-hidden="true"></span><b>${fmtNum(n)}</b> ${esc(text)}</button>`;
   return {
@@ -139,7 +227,7 @@ RE.views.dashboard = async () => {
     crumb: '',
     html: `
     <div class="page-head"><div><h1>Today</h1></div>
-      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div></div>
+      <div class="actions"><button class="btn" data-act="home-customise">${icon('settings')}Customise</button><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div></div>
     <div class="tq">
       <section class="tq-hello" aria-label="Summary">
         <h2>${esc(greetingWord())}${firstName ? `, ${esc(firstName)}` : ''}</h2>
@@ -151,7 +239,7 @@ RE.views.dashboard = async () => {
           ${chip('tq-wait', 'amber', tq.waiting_count || 0, (tq.waiting_count || 0) === 1 ? 'deal waiting' : 'deals waiting')}
         </div>`}
       </section>
-      ${sections.join('')}
+      ${shownSections.join('')}
       ${(tq.missed_calls || []).length ? '' : '<p class="tq-foot">No missed calls. They show here once a phone line is connected in Settings, or when someone logs a call.</p>'}
     </div>`,
   };

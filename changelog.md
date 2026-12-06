@@ -1,3 +1,10 @@
+## 1.41.8 — 2026-12-06 (Today page: each person chooses their cards and order)
+
+- New: "Customise" on Today. Hide, show, and reorder the seven cards; "Put back the standard layout" undoes it.
+- New route `PUT /api/v1/me/home-layout`; the layout is returned by `GET /api/v1/auth/me`.
+- Owner decisions recorded in `docs/53` section 18 (suspension model, 7-day grace, build order, social setup).
+- Tests: `tests/test_home_layout.py` (9). Guide: `docs/55` Journey 7c.
+
 ## 1.41.7 — 2026-12-06 (Bin: 15 days applies to leads deleted before the change)
 
 - Leads already in the bin under the old 60-day rule now leave 15 days after deletion, not later
