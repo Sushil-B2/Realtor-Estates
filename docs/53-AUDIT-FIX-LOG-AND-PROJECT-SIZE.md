@@ -433,3 +433,33 @@ badge), `app/api.py` (`sla.to_reply`). Tests: `tests/test_today_counts.py` (6). 
 `docs/55` Journey 3.
 
 Earlier rule (1.41.2, section 12: heading = overdue people only) is replaced by this section.
+
+## 16. Suspend the business (version 1.41.5, 2026-12-06) — owner control point 2
+
+Rules as built (decided by the assistant under "best practice", see 14.4):
+
+| Rule | How it is enforced |
+|---|---|
+| Owner only | `kill_switch` permission (owner only) on both routes |
+| Reason required, 10–240 characters | 400 `REASON_REQUIRED`, checked before the step-up is spent |
+| Fresh confirmation each time | step-up action `suspend_business` (target `suspend` or `release`); 423 without it |
+| Blocks sign-in for staff | `auth_login` refuses a non-owner of a suspended business with 403 `BUSINESS_SUSPENDED`, after the password check, before any session or MFA challenge. Audit `auth.login_blocked_suspended` |
+| Stops existing sessions | the request dispatcher refuses every route for a non-owner of a suspended business with 403 `BUSINESS_SUSPENDED`. Sign-out still works |
+| Owners keep access | the owner role is exempt, so the business can always reverse the suspension and cannot lock itself out |
+| Reversible, nothing deleted | `POST /api/v1/tenant/unsuspend` (owner, step-up `release`). Suspending only sets flags on the workspace |
+| Audited | `business.suspended` and `business.unsuspended` in the audit log, with the reason |
+| Refuses duplicates | 409 `ALREADY_SUSPENDED` / `NOT_SUSPENDED` |
+
+Routes: `POST /api/v1/tenant/suspend`, `POST /api/v1/tenant/unsuspend`. `GET /api/v1/tenant` now
+returns `suspended`, `suspended_reason` and `suspended_at`.
+
+Screen: Owner controls (`views-platform.js`). When not suspended, a card "Suspend the business"
+with a required reason box. When suspended, a red banner with the reason and the button
+"Turn the business back on".
+
+Known limit: a member who is already signed in on a phone keeps the phone's copy of the app
+until it next calls the server. The server refuses every call at that point, so no data moves.
+
+Tests: `tests/test_business_suspend.py` (9): owner-only, reason, step-up, staff blocked (new and
+existing sessions), owner keeps access, reversal restores access, duplicates refused.
+`tests/test_stepup.py` now expects 11 gated actions.

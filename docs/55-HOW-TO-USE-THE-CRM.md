@@ -111,6 +111,21 @@ After **60 days** the lead is removed for good and cannot be restored.
 
 ---
 
+## Journey 7b: Suspend the business (owner only)
+
+Use this only in an emergency, for example if an account is being misused. Team members other
+than owners cannot sign in while the business is suspended.
+
+1. Click **Settings**, then **Team & billing**. This is the **Owner controls** page.
+2. In the card **Suspend the business**, write why (at least 10 characters).
+3. Press **Suspend the business…**, then confirm it is you (password or authenticator code).
+
+Everyone except owners is signed out straight away. Owners keep access.
+To turn it back on: open **Owner controls**, press **Turn the business back on**, and confirm
+it is you. Nothing is deleted.
+
+---
+
 ## Journey 8: Who sees what
 
 Menu items and buttons depend on your role. The server enforces this on every request, not
@@ -132,7 +147,6 @@ If an item you need is missing, ask your owner.
 These are planned and recorded in `docs/53`, section 14. Do not look for them yet:
 
 - Forgot password, with an email reset link.
-- Owner suspends a whole business (blocks sign-in for everyone, reversible).
 - Owner "view as a user" to fix a problem, with a reason, a 30-minute limit and a visible banner.
 - Choosing your own home page, menu order and tabs.
 - A built-in guide inside the app (this page is the first version).

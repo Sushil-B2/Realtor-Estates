@@ -980,6 +980,16 @@ RE.views.owner = async () => {
     ${tenant.kill_switch ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
+    ${tenant.suspended ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
+      <b style="color:var(--danger)">This business is suspended.</b>
+      <div class="small" style="margin-top:4px">Reason: ${esc(tenant.suspended_reason || 'none given')}. Team members other than owners cannot sign in until you turn it back on.</div>
+      <div style="margin-top:10px"><button class="btn primary" data-act="unsuspend-business">Turn the business back on</button></div></div>` : `<div class="card card-pad" style="margin-bottom:14px">
+      <h2 style="margin:0 0 6px">Suspend the business</h2>
+      <p class="small muted" style="margin:0 0 10px">Team members other than owners cannot sign in and lose access straight away. Owners keep access, so you can always turn it back on. Nothing is deleted.</p>
+      <label class="small" for="suspend-reason">Why? (at least 10 characters, required)</label>
+      <textarea class="input" id="suspend-reason" rows="2" maxlength="240" style="width:100%;margin:6px 0 10px"></textarea>
+      <button class="btn danger" data-act="suspend-business">Suspend the business…</button></div>`}
+
     <div style="display:grid;gap:14px;margin-bottom:14px">
       <div class="card">
         <div class="card-head"><h2>Team</h2><span class="chip grey">${users.users.length}</span>
@@ -1124,6 +1134,25 @@ RE.actions['toggle-feature'] = async (el) => {
   try {
     await api('/api/v1/tenant/features', { method: 'PATCH', body: { [el.dataset.flag]: el.dataset.value === 'true' } });
     toast('Capability updated', 'ok');
+    route();
+  } catch (_) {}
+};
+
+RE.actions['suspend-business'] = async () => {
+  const box = document.getElementById('suspend-reason');
+  const reason = box ? box.value.trim() : '';
+  if (reason.length < 10) { toast('Write why you are suspending the business (at least 10 characters).', 'err'); return; }
+  try {
+    await api('/api/v1/tenant/suspend', { method: 'POST', body: { reason } });
+    toast('Business suspended. Team members other than owners are signed out.', 'err');
+    route();
+  } catch (_) {}
+};
+
+RE.actions['unsuspend-business'] = async () => {
+  try {
+    await api('/api/v1/tenant/unsuspend', { method: 'POST', body: {} });
+    toast('Business is back on.', 'ok');
     route();
   } catch (_) {}
 };

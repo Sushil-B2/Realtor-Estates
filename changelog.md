@@ -1,3 +1,12 @@
+## 1.41.5 — 2026-12-06 (Owner can suspend the business; owner-only, reversible)
+
+- New: owner suspends the whole business with a reason of at least 10 characters and a fresh
+  confirmation. Team members other than owners cannot sign in, and their current sessions stop.
+  Owners keep access, so the business can always turn itself back on. Nothing is deleted.
+- Routes: `POST /api/v1/tenant/suspend`, `POST /api/v1/tenant/unsuspend`. Owner Controls page
+  shows the card and the banner. Step-up action `suspend_business` (11 gated actions).
+- Tests: `tests/test_business_suspend.py` (9). Details: `docs/53` section 16. Guide: `docs/55`, Journey 7b.
+
 ## 1.41.4 — 2026-12-06 (Today: one number for "to reply")
 
 - Owner decision B: the Today heading "Reply now", the "N to reply" chip and the sidebar badge

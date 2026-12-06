@@ -1017,6 +1017,7 @@ const STEPUP_LABELS = {
   demo_purge: 'Delete the rows a proof run wrote',
   payment_adjust: 'Adjust the usage ledger',
   lead_delete: 'Move a lead to Deleted leads',
+  suspend_business: 'Suspend or turn back on the whole business',
 };
 
 function promptStepUp(err) {

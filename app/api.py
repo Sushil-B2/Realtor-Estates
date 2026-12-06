@@ -498,6 +498,13 @@ def auth_login(ctx: Ctx) -> dict:
         ctx.store.update("users", u["tenant_id"], u["id"], patch)
         ctx.store.audit(u["tenant_id"], email, "auth.login_failed", u["id"], {"ip": ctx.client_ip, "failures": failures})
         raise ApiError(401, "UNAUTHENTICATED", "Email or password is incorrect.")
+    # Suspended business (1.41.5): members other than owners get no session at all.
+    # Owners are let through so the business can always reverse the suspension.
+    susp_tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == u["tenant_id"]), {})
+    if susp_tenant.get("suspended") and u.get("role") != "owner":
+        ctx.store.audit(u["tenant_id"], email, "auth.login_blocked_suspended", u["id"], {"ip": ctx.client_ip})
+        raise ApiError(403, "BUSINESS_SUSPENDED",
+                       "This business is suspended. Ask the owner to turn it back on.")
     # A verified authenticator changes the shape of a login: the password is only
     # half of it. No session is issued here — a short-lived challenge is, which the
     # second step exchanges for one (docs/27).
@@ -1296,6 +1303,8 @@ def auth_me(ctx: Ctx) -> dict:
             "features": t.get("features", {}),
             "settings": t.get("settings", {}),
             "kill_switch": t.get("kill_switch", False),
+            "suspended": bool(t.get("suspended")),
+            "suspended_reason": t.get("suspended_reason", ""),
         },
     }
 
@@ -1338,6 +1347,9 @@ def tenant_get(ctx: Ctx) -> dict:
         "settings": t.get("settings", {}),
         "features": t.get("features", {}),
         "kill_switch": t.get("kill_switch", False),
+        "suspended": bool(t.get("suspended")),
+        "suspended_reason": t.get("suspended_reason", ""),
+        "suspended_at": t.get("suspended_at") or 0,
         "region": t.get("region"),
         "created_at": t.get("created_at"),
         # measured, not narrated: these four numbers used to be two literals and a
@@ -1412,6 +1424,48 @@ def tenant_kill(ctx: Ctx) -> dict:
         raise ApiError(404, "NOT_FOUND", "Workspace not found.")
     ctx.audit("kill_switch.toggled", ctx.tid, {"engage": engage})
     return {"kill_switch": engage}
+
+
+@route("POST", r"/api/v1/tenant/suspend")
+def tenant_suspend(ctx: Ctx) -> dict:
+    """Owner only. Suspend the business (1.41.5, docs/53 section 16).
+
+    Members other than owners cannot sign in and lose access at once. Owners keep
+    access so the business can always reverse it. Reason required; fresh step-up.
+    """
+    ctx.require("kill_switch")                      # owner only
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why you are suspending the business (at least 10 characters).")
+    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == ctx.tid), None)
+    if tenant is None:
+        raise ApiError(404, "NOT_FOUND", "Workspace not found.")
+    if tenant.get("suspended"):
+        raise ApiError(409, "ALREADY_SUSPENDED", "This business is already suspended.")
+    ctx.require_step_up("suspend_business", "suspend")
+    at = now()
+    ctx.store.update("tenants", ctx.tid, ctx.tid, {
+        "suspended": True, "suspended_reason": reason, "suspended_by": ctx.user.get("email", ""), "suspended_at": at,
+    })
+    ctx.audit("business.suspended", ctx.tid, {"reason": reason})
+    return {"suspended": True, "reason": reason, "suspended_at": at}
+
+
+@route("POST", r"/api/v1/tenant/unsuspend")
+def tenant_unsuspend(ctx: Ctx) -> dict:
+    """Owner only. Turn the business back on (1.41.5). Nothing is deleted by suspending."""
+    ctx.require("kill_switch")                      # owner only
+    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == ctx.tid), None)
+    if tenant is None:
+        raise ApiError(404, "NOT_FOUND", "Workspace not found.")
+    if not tenant.get("suspended"):
+        raise ApiError(409, "NOT_SUSPENDED", "This business is not suspended.")
+    ctx.require_step_up("suspend_business", "release")
+    ctx.store.update("tenants", ctx.tid, ctx.tid, {
+        "suspended": False, "suspended_reason": "", "suspended_by": "", "suspended_at": 0,
+    })
+    ctx.audit("business.unsuspended", ctx.tid, {"was_reason": tenant.get("suspended_reason", "")})
+    return {"suspended": False}
 
 
 @route("GET", r"/api/v1/tenant/users")
@@ -9417,6 +9471,14 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
             ctx.user = users[0]
         if not ctx.user.get("active", True):
             return 403, {"error": {"code": "ACCOUNT_DISABLED", "message": "Account deactivated.", "trace_id": nid("trc")}}, {}
+        # Suspended business (1.41.5): staff sessions stop at once. Sign-out still works,
+        # and owners keep access so they can reverse it.
+        if ctx.user.get("role") != "owner" and path != "/api/v1/auth/logout":
+            _tenant_row = next((t for t in store.db["tenants"] if t["id"] == ctx.user.get("tenant_id")), {})
+            if _tenant_row.get("suspended"):
+                return 403, {"error": {"code": "BUSINESS_SUSPENDED",
+                                       "message": "This business is suspended. Ask the owner to turn it back on.",
+                                       "trace_id": nid("trc")}}, {}
         sid = claims.get("sid", "")
         if not sid:
             # tokens minted before sessions existed carried no sid; they are not
