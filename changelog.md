@@ -1,3 +1,13 @@
+## 1.41.6 — 2026-12-06 (Owner feedback: delete confirmation fixed, 15-day bin, clearer suspend card)
+
+- Fix: deleting a lead failed with "That confirmation was for a different record". The 423 now
+  names the record, so the confirmation is for the right lead. Same fix covers every step-up
+  that has a target (for example the kill switch). Regression test added.
+- The bin (Deleted leads) keeps a deleted lead for 15 days, not 60 (`LEAD_RESTORE_DAYS = 15`).
+- Suspend card names the business and the people who will be signed out; the confirmation
+  asks the owner to type the business name. Test added.
+- Details: `docs/53` section 17. Guide: `docs/55` Journeys 6, 7, 7b.
+
 ## 1.41.5 — 2026-12-06 (Owner can suspend the business; owner-only, reversible)
 
 - New: owner suspends the whole business with a reason of at least 10 characters and a fresh

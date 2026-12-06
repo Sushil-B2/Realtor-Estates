@@ -1,12 +1,13 @@
-"""Deleting a lead: owner and manager only, typed confirmation, 60-day restore.
+"""Deleting a lead: owner and manager only, typed confirmation, 15-day bin.
 
 Rules under test (version 1.41.3, docs/53 section 14):
   1. Only owner and manager may delete a lead. Agents, viewers and admins get 403.
   2. The request must carry the typed word DELETE, or it is refused before anything moves.
   3. The delete needs a fresh step-up confirmation for that one lead (423 without it).
   4. A lead with an open deal cannot be deleted (409) until the deal is won or lost.
-  5. A deleted lead leaves the pipeline and sits in Deleted leads for 60 days.
-  6. Restore brings it back; after 60 days it is purged for good.
+  5. A deleted lead leaves the pipeline and sits in the bin (Deleted leads) for 15 days.
+  6. Restore brings it back; after 15 days it is purged for good.
+  8. (1.41.6) The confirmation names the lead it is for, so the screen can confirm it.
   7. Another workspace never sees it, and a DPDP erasure still works on it.
 """
 from __future__ import annotations
@@ -73,13 +74,13 @@ def test_owner_deletes_then_restores(owner):
 
     # gone from the pipeline
     assert owner.call("GET", f"/api/v1/contacts/{cid}")[0] == 404
-    # listed under Deleted leads, with who and when
+    # listed under Deleted leads (the bin), with who and when
     status, body, _ = owner.call("GET", "/api/v1/leads/deleted")
     assert status == 200
     mine = [r for r in body["leads"] if r["id"] == cid]
     assert mine and mine[0]["delete_reason"] == "duplicate"
     assert mine[0]["restore_until"] > mine[0]["deleted_at"]
-    assert body["restore_days"] == 60
+    assert body["restore_days"] == 15
 
     # restore
     status, body, _ = owner.call("POST", f"/api/v1/leads/deleted/{cid}/restore")
@@ -207,5 +208,27 @@ def test_purge_removes_only_leads_past_the_window():
     assert "contact.purged" in ctx.audited
 
 
-def test_restore_window_is_sixty_days():
-    assert api.LEAD_RESTORE_DAYS == 60
+def test_restore_window_is_fifteen_days():
+    assert api.LEAD_RESTORE_DAYS == 15
+
+
+def test_the_confirmation_names_the_lead_it_is_for(owner):
+    """1.41.6 regression. In the browser the confirm step answered "That confirmation was
+    for a different record": the 423 did not say which lead, so the screen sent an empty
+    target. The 423 now names the lead, and a ticket minted for exactly that works."""
+    cid = _new_lead(owner)
+    status, body, _ = owner.call("DELETE", f"/api/v1/contacts/{cid}", {"confirm": "DELETE"})
+    assert status == 423, body
+    named = body["error"]["details"][0]
+    assert named["action"] == "lead_delete"
+    assert named["target"] == cid
+    # what the screen does: confirm for exactly what the 423 named, then send the delete again
+    status, ticket, _ = owner.call("POST", "/api/v1/auth/step-up",
+                                   {"action": named["action"], "target": named["target"],
+                                    "password": "Demo@12345!"})
+    assert status == 200, ticket
+    status, body, _ = owner.call("DELETE", f"/api/v1/contacts/{cid}", {"confirm": "DELETE"},
+                                 headers={"X-Step-Up": ticket["ticket"]})
+    assert status == 200, body
+    assert owner.call("GET", f"/api/v1/contacts/{cid}")[0] == 404
+    assert any(r["id"] == cid for r in owner.call("GET", "/api/v1/leads/deleted")[1]["leads"])

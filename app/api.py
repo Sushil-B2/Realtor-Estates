@@ -192,7 +192,7 @@ class Ctx:
         if not claims:
             raise ApiError(423, "STEP_UP_REQUIRED",
                            f"Confirm it is you before this action: {wanted.get('label', action)}.",
-                           details=[{"action": action, "how": "POST /api/v1/auth/step-up",
+                           details=[{"action": action, "target": target or "", "how": "POST /api/v1/auth/step-up",
                                      "send_as": "X-Step-Up ticket on this request"}])
         if claims.get("sid") != self.session.get("id", ""):
             # signed by the same key as a session, so this is the check that stops a
@@ -1924,13 +1924,13 @@ def contacts_patch(ctx: Ctx) -> dict:
     return {"contact": out_contact(updated, ctx)}
 
 
-LEAD_RESTORE_DAYS = 60
+LEAD_RESTORE_DAYS = 15   # 1.41.6: the bin keeps a deleted lead for 15 days (was 60)
 _ARCHIVE_ONLY_FIELDS = ("deleted_at", "deleted_by", "delete_reason", "purge_after")
 _CLOSED_DEAL_STAGES = ("won", "lost")
 
 
 def _purge_expired_leads(ctx: Ctx) -> int:
-    """Permanently remove archived leads whose 60-day restore window has ended."""
+    """Permanently remove archived leads whose 15-day restore window has ended."""
     t = now()
     expired = [r for r in ctx.store.all("contacts_archive", ctx.tid)
                if int(r.get("purge_after") or 0) and int(r["purge_after"]) <= t]
@@ -1943,7 +1943,7 @@ def _purge_expired_leads(ctx: Ctx) -> int:
 
 @route("DELETE", r"/api/v1/contacts/(?P<cid>[\w]+)")
 def contacts_delete(ctx: Ctx) -> dict:
-    """Move a lead to Deleted leads. Restorable for 60 days, then removed for good."""
+    """Move a lead to Deleted leads (the bin). Restorable for 15 days, then removed for good."""
     ctx.require("delete_lead")
     cid = ctx.params["cid"]
     if str(ctx.body.get("confirm", "")).strip() != "DELETE":
@@ -1991,7 +1991,7 @@ def contacts_restore(ctx: Ctx) -> dict:
     _purge_expired_leads(ctx)
     row = ctx.store.get("contacts_archive", ctx.tid, cid)
     if not row:
-        raise ApiError(404, "NOT_FOUND", "This lead is not in Deleted leads (it may have been removed after 60 days).")
+        raise ApiError(404, "NOT_FOUND", "This lead is not in Deleted leads (it may have been removed after 15 days).")
     if ctx.store.get("contacts", ctx.tid, cid):
         raise ApiError(409, "ALREADY_ACTIVE", "This lead is already in your contacts.")
     restored = {k: v for k, v in row.items() if k not in _ARCHIVE_ONLY_FIELDS}

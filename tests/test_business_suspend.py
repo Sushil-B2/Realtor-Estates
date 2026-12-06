@@ -15,11 +15,15 @@ in one test cannot leave the shared demo workspace suspended for the next.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from conftest import Session, step_up_headers  # noqa: F401
 
 REASON = "Suspected misuse of the shared login, checking with the owner."
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture()
@@ -111,3 +115,26 @@ def test_turning_on_a_business_that_is_not_suspended_is_refused(owner):
     status, body, _ = _release(owner)
     assert status == 409, body
     assert body["error"]["code"] == "NOT_SUSPENDED"
+
+
+def test_suspend_screen_names_the_business_and_the_people():
+    """1.41.6: the screen says which business, who will be signed out, and asks for the
+    business name before anything changes (heuristics: status visibility, error prevention)."""
+    js = (ROOT / "web" / "js" / "views-platform.js").read_text(encoding="utf-8")
+    assert "Suspend ${esc(tenant.name" in js
+    assert "affectedNames" in js and "affectedList.length" in js
+    assert "Type the business name to confirm" in js
+    assert "typed_name" in js
+
+
+def test_every_targeted_step_up_names_its_target(owner):
+    """1.41.6: the same gap as the lead delete. A 423 that does not name its target makes the
+    screen send an empty one, and the retry is refused. Checked on the kill switch and on the
+    suspend route (both pass a target to require_step_up)."""
+    for path, body, target in [
+        ("/api/v1/tenant/kill-switch", {"engage": True}, "engage"),
+        ("/api/v1/tenant/suspend", {"reason": REASON}, "suspend"),
+    ]:
+        status, res, _ = owner.call("POST", path, body)
+        assert status == 423, (path, res)
+        assert res["error"]["details"][0]["target"] == target, (path, res)

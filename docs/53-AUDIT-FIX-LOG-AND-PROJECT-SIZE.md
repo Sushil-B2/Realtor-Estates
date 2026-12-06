@@ -463,3 +463,42 @@ until it next calls the server. The server refuses every call at that point, so 
 Tests: `tests/test_business_suspend.py` (9): owner-only, reason, step-up, staff blocked (new and
 existing sessions), owner keeps access, reversal restores access, duplicates refused.
 `tests/test_stepup.py` now expects 11 gated actions.
+
+## 17. Owner feedback on 1.41.5 and the bin (version 1.41.6, 2026-12-06)
+
+Owner testing in the browser (screenshots `image-37` to `image-39`) found three things.
+
+**A. Delete lead failed with "That confirmation was for a different record. Confirm again."**
+- Cause: the server's 423 answer for `lead_delete` did not say which lead the confirmation was
+  for. The screen therefore asked for a ticket with an empty target, and the delete check
+  (correctly) refused it. The same gap affected every step-up that has a target, including the
+  kill switch. Checked by reading the code and by the test
+  `test_every_targeted_step_up_names_its_target` (kill switch and suspend). Not yet checked in
+  the browser; the other targeted routes (role change, MFA reset, user activate and delete,
+  secret write, key rewrap, demo purge) use the same server path and are covered by the same fix.
+- Fix: `require_step_up` now puts `target` in the 423 details. The screen already sends it back.
+- Test: `test_the_confirmation_names_the_lead_it_is_for` (fails on the old code, passes now).
+- Lesson: an API test that sends the ticket by hand did not catch this. The regression test now
+  follows the screen's path: 423 → read the named target → mint a ticket → retry.
+
+**B. The bin keeps a deleted lead for 15 days (was 60).**
+- `LEAD_RESTORE_DAYS = 15`. Every screen, the guide (`docs/55`) and the tests say 15.
+- Leads already in the bin with a longer window keep their stored `purge_after` date, so they are
+  not shortened silently. Say so if you want them shortened too.
+- Old entries (1.41.3, section 14) are kept as written. This section supersedes the 60-day figure.
+
+**C. After delete the lead leaves Contacts and goes to the bin.**
+- This was already the design (`contacts_archive`, shown as **Deleted leads**). It did not happen
+  in the browser only because of A. Test `test_owner_deletes_then_restores` and the regression test
+  check that the lead returns 404 in Contacts and is listed under Deleted leads.
+
+**D. Suspend card was unclear (heuristics: visibility of system status, match with the real world,
+error prevention).**
+- The card now names the business ("Suspend Sunrise Land Developers"), says how many team members
+  (not owners) will be signed out and lists them by name and role, and says how many owners keep access.
+- The button opens a confirmation that repeats the business name and the effect, asks for a reason
+  (10+ characters), and asks the owner to type the business name exactly. Nothing changes until then.
+- The banner after suspension names the business too.
+- Test: `test_suspend_screen_names_the_business_and_the_people`.
+
+Tests: `tests/test_lead_delete.py` (14 now, incl. the regression), `tests/test_business_suspend.py` (10).

@@ -181,7 +181,7 @@ RE.views.archive = async () => {
     crumb: '',
     html: `<div class="card card-pad">
       ${rows ? `<ul class="archive-list">${rows}</ul>`
-        : '<p class="muted">Nothing here. A lead you delete stays for 60 days, then it is removed for good.</p>'}
+        : '<p class="muted">Nothing in the bin. A lead you delete stays here for 15 days, then it is removed for good.</p>'}
     </div>`,
   };
 };
@@ -928,7 +928,7 @@ Object.assign(RE.actions, {
             <button type="button" class="btn sm" data-act="quick-call" data-id="${esc(c.id)}">${icon('phone')}Try a practice AI call</button>
           </div></details>
           ${roleAllows('manager') ? `<details class="more-info"><summary>Delete this lead</summary><div class="more-body">
-            <p class="muted">This moves the lead out of your pipeline. You can restore it for 60 days from Contacts, then Deleted leads. A lead that still has an open deal cannot be deleted.</p>
+            <p class="muted">This moves the lead out of your pipeline. It goes to the bin (Deleted leads), where you can restore it for 15 days. A lead that still has an open deal cannot be deleted.</p>
             <button type="button" class="btn sm danger" data-act="delete-lead" data-id="${esc(c.id)}">${icon('trash')}<span>Delete lead…</span></button>
           </div></details>` : ''}`,
         foot: `<button type="button" class="btn" data-act="close-drawer">Close</button>`,
@@ -1063,8 +1063,8 @@ Object.assign(RE.actions, {
         <p>You are about to move <b>${esc(name)}</b> to Deleted leads.</p>
         <ul class="plain-list">
           <li>It leaves your pipeline and reminders straight away.</li>
-          <li>You can restore it for 60 days.</li>
-          <li>After 60 days it is removed for good.</li>
+          <li>It goes to the bin (Deleted leads). You can restore it for 15 days.</li>
+          <li>After 15 days it is removed for good.</li>
         </ul>
         <div class="field"><label for="del-reason">Why? (optional)</label>
           <input class="input" id="del-reason" name="reason" maxlength="240"></div>
@@ -1090,7 +1090,7 @@ Object.assign(RE.actions, {
       });
       closeModal();
       closeDrawer();
-      toast('Lead moved to Deleted leads. Restore it within 60 days.', 'ok');
+      toast('Lead moved to Deleted leads. It is in the bin for 15 days.', 'ok');
       location.hash = '#/archive';
     } catch (_) {}
   },

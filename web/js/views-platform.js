@@ -965,6 +965,12 @@ RE.views.owner = async () => {
   }
   const [tenant, users, audit] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit')]);
   const flags = tenant.features || {};
+  // 1.41.6: name the business and the people it affects, before any button is pressed.
+  const teamList = (users && users.users) || [];
+  const ownersList = teamList.filter((u) => u.role === 'owner');
+  const affectedList = teamList.filter((u) => u.role !== 'owner' && u.active !== false);
+  const roleWords = (r) => String(r || '').replace(/_/g, ' ');
+  const affectedNames = affectedList.map((u) => `${esc(u.name)} (${esc(roleWords(u.role))})`).join(', ');
   return {
     title: 'Owner controls',
     crumb: 'full system control · every change is audit-logged',
@@ -980,15 +986,18 @@ RE.views.owner = async () => {
     ${tenant.kill_switch ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
-    ${tenant.suspended ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
-      <b style="color:var(--danger)">This business is suspended.</b>
+    ${tenant.suspended ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px" role="status">
+      <b style="color:var(--danger)">${esc(tenant.name || 'This business')} is suspended.</b>
       <div class="small" style="margin-top:4px">Reason: ${esc(tenant.suspended_reason || 'none given')}. Team members other than owners cannot sign in until you turn it back on.</div>
-      <div style="margin-top:10px"><button class="btn primary" data-act="unsuspend-business">Turn the business back on</button></div></div>` : `<div class="card card-pad" style="margin-bottom:14px">
-      <h2 style="margin:0 0 6px">Suspend the business</h2>
-      <p class="small muted" style="margin:0 0 10px">Team members other than owners cannot sign in and lose access straight away. Owners keep access, so you can always turn it back on. Nothing is deleted.</p>
-      <label class="small" for="suspend-reason">Why? (at least 10 characters, required)</label>
-      <textarea class="input" id="suspend-reason" rows="2" maxlength="240" style="width:100%;margin:6px 0 10px"></textarea>
-      <button class="btn danger" data-act="suspend-business">Suspend the business…</button></div>`}
+      <div style="margin-top:10px"><button class="btn primary" data-act="unsuspend-business">Turn ${esc(tenant.name || 'the business')} back on</button></div></div>` : `<section class="card card-pad" style="margin-bottom:14px;border-color:#f6cdc9" aria-labelledby="suspend-h">
+      <h2 id="suspend-h" style="margin:0 0 8px">Suspend ${esc(tenant.name || 'this business')}</h2>
+      <p class="small" style="margin:0 0 6px"><b>What happens when you suspend it:</b></p>
+      <ul class="plain-list small" style="margin:0 0 12px">
+        <li><b>${affectedList.length}</b> team member${affectedList.length === 1 ? '' : 's'} (not owners) will be signed out and cannot sign in${affectedList.length ? `: ${affectedNames}` : ''}.</li>
+        <li><b>${ownersList.length}</b> owner${ownersList.length === 1 ? '' : 's'} keep${ownersList.length === 1 ? 's' : ''} full access, so you can turn it back on.</li>
+        <li>Nothing is deleted. Turning it back on gives everyone their access again.</li>
+      </ul>
+      <button class="btn danger" data-act="suspend-business-open" data-name="${esc(tenant.name || 'this business')}">Suspend ${esc(tenant.name || 'this business')}…</button></section>`}
 
     <div style="display:grid;gap:14px;margin-bottom:14px">
       <div class="card">
@@ -1138,13 +1147,38 @@ RE.actions['toggle-feature'] = async (el) => {
   } catch (_) {}
 };
 
-RE.actions['suspend-business'] = async () => {
-  const box = document.getElementById('suspend-reason');
-  const reason = box ? box.value.trim() : '';
-  if (reason.length < 10) { toast('Write why you are suspending the business (at least 10 characters).', 'err'); return; }
+// Opens a confirmation that names the business and the people affected, and asks for the
+// business name to be typed (error prevention). Nothing changes until the form is sent.
+RE.actions['suspend-business-open'] = async (el) => {
+  const name = (el && el.dataset && el.dataset.name) || 'this business';
+  modal({
+    title: `Suspend ${name}?`,
+    body: `<form data-form="suspend-business" data-name="${esc(name)}" class="stack-form">
+      <p>Team members other than owners will be <b>signed out straight away</b> and cannot sign in until you turn ${esc(name)} back on.</p>
+      <div class="field"><label for="sus-reason">Why are you suspending it? (at least 10 characters)</label>
+        <textarea class="input" id="sus-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
+      <div class="field"><label for="sus-name">Type the business name to confirm: <b>${esc(name)}</b></label>
+        <input class="input" id="sus-name" name="typed_name" autocomplete="off" required></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-act="close-modal">Keep it on</button>
+        <button type="submit" class="btn danger">Suspend ${esc(name)}</button>
+      </div></form>`,
+  });
+};
+
+RE.actions['form:suspend-business'] = async (payload, form) => {
+  const name = form.dataset.name || '';
+  const typed = String(payload.typed_name || '').trim();
+  const reason = String(payload.reason || '').trim();
+  if (reason.length < 10) { toast('Write why you are suspending it (at least 10 characters).', 'err'); return; }
+  if (typed.toLowerCase() !== name.trim().toLowerCase()) {
+    toast(`Type the business name exactly: ${name}`, 'err');
+    return;
+  }
   try {
     await api('/api/v1/tenant/suspend', { method: 'POST', body: { reason } });
-    toast('Business suspended. Team members other than owners are signed out.', 'err');
+    closeModal();
+    toast(`${name} is suspended. Team members other than owners are signed out.`, 'err');
     route();
   } catch (_) {}
 };

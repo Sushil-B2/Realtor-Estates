@@ -101,13 +101,15 @@ Rules:
 
 ---
 
-## Journey 7: Restore a deleted lead (owner and manager only)
+## Journey 7: Restore a lead from the bin (owner and manager only)
+
+Deleted leads wait in the bin, which is the **Deleted leads** list under Contacts. They are not in your contact list.
 
 1. Click **Contacts**, then **Deleted leads**.
 2. Find the lead. It shows **Restore until** and a date.
 3. Press **Restore**.
 
-After **60 days** the lead is removed for good and cannot be restored.
+After **15 days** in the bin the lead is removed for good and cannot be restored.
 
 ---
 
@@ -117,11 +119,15 @@ Use this only in an emergency, for example if an account is being misused. Team 
 than owners cannot sign in while the business is suspended.
 
 1. Click **Settings**, then **Team & billing**. This is the **Owner controls** page.
-2. In the card **Suspend the business**, write why (at least 10 characters).
-3. Press **Suspend the business…**, then confirm it is you (password or authenticator code).
+2. The card **Suspend <business name>** lists the people who will be signed out, and how many
+   owners keep access.
+3. Press **Suspend <business name>…**. In the box that opens:
+   - write why (at least 10 characters),
+   - type the business name exactly as shown, to confirm,
+   - press **Suspend <business name>**, then confirm it is you (password or authenticator code).
 
 Everyone except owners is signed out straight away. Owners keep access.
-To turn it back on: open **Owner controls**, press **Turn the business back on**, and confirm
+To turn it back on: open **Owner controls**, press **Turn <business name> back on**, and confirm
 it is you. Nothing is deleted.
 
 ---

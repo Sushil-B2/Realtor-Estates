@@ -598,7 +598,7 @@ const WORKSPACES = [
     tabs: [
       { id: 'leads', label: 'All contacts', icon: 'users', hint: 'Everyone who asked about a property.' },
       { id: 'sla', label: 'Need a reply', icon: 'clock', badge: 'sla', hint: 'New people waiting for their first reply.' },
-      { id: 'archive', label: 'Deleted leads', icon: 'trash', minRole: 'manager', hint: 'Leads you removed. Restore one within 60 days.' },
+      { id: 'archive', label: 'Deleted leads', icon: 'trash', minRole: 'manager', hint: 'The bin: leads you removed stay here for 15 days, then are removed for good.' },
     ],
   },
   {
