@@ -271,3 +271,81 @@ them before the first real production deployment** (a checklist item for that mo
 - Commit 1.41.2 to the integration branch from the Codespace (patch `0004`).
 - Run the full suite once more; the last full run was on `df4e2ee` (3 known failures).
 - Production (`main`) is untouched. Merging to `main` needs approval.
+
+## 13. User-journey audit, owner controls and plan (2026-12-06, planning only)
+
+No app code changed in this section. It records what exists, what is missing, what other
+CRMs do, and the decisions needed before building.
+
+### 13.1 What the owner can do today (checked in code)
+
+| Need | Status | Where / note |
+|---|---|---|
+| Approve or manage partners (channel partners) | Exists | `/api/v1/cp/partners` (POST, PATCH); `approve_cp` for owner, admin, manager |
+| Payment received, refunds | Exists | `/api/v1/payments`, `/payments/{id}/refund`, `/billing/*` |
+| Change user role, deactivate user, reset MFA | Exists | `PATCH /api/v1/tenant/users/{uid}`; role change, deactivation and MFA reset need step-up confirmation |
+| Pause all agents for the workspace | Exists | `POST /api/v1/tenant/kill-switch` (pauses agents; it does not block logins) |
+| API keys, inbound webhooks, OAuth apps | Exists | `/tenant/ingest-keys`, `/connectors/inbound-hooks`, `/oauth/apps` (admin) |
+| Delete a lead or contact (owner/manager only) | **Missing** | No route for contacts/leads delete. `POST /contacts/{cid}/erase` exists for data-protection erasure only. |
+| Impersonate a user to fix a problem | **Missing** | No code. Must include consent, reason, time limit and audit. |
+| Forgot password / password reset | **Missing** | No reset route in `app/api.py`. Email sending is not wired for account recovery. |
+| Suspend a whole business (block all logins) | **Missing** | Kill switch pauses agents only. |
+| Customisable menus, tabs and home page per user | **Missing** | Menus are fixed by hub (8 hubs). |
+| Built-in how-to guide | **Missing** | No help page in `web/js`. |
+
+### 13.2 What other CRMs do (sources checked 2026-12-06)
+
+- **HighLevel:** only admins can delete contacts. Deletion needs a typed confirmation
+  ("DELETE"). Deleted contacts can be restored for 60 days. Users have a type (agency or
+  account) and a role, plus module and action permissions. Source:
+  help.gohighlevel.com (articles 155000000583 and 155000002543).
+- **Salesforce:** access is set by profile (object permissions, including Delete), role
+  hierarchy (record visibility) and permission sets (extra rights added per user). A user
+  can delete a record only if they own it, sit above its owner in the role hierarchy, or
+  hold "Modify All". Source: help.salesforce.com article 000385525; crmnewstoday.com guide.
+- **Impersonation best practice:** explicit consent or a stated reason, a fixed time limit
+  (15–60 minutes), a separate audit trail (who, whose account, why, start and end), a
+  banner while impersonating, and extra approval for the most sensitive actions. Sources:
+  workos.com/blog/support-impersonation-delegated-sessions; yaro-labs.com/blog/user-impersonation-tool-saas.
+
+### 13.3 Proposed build order (phases)
+
+1. **Owner safety controls:** lead delete for owner and manager only. Soft delete (moves to
+   "Deleted", restorable for 60 days), typed "DELETE" confirmation, audit entry. Suspend a
+   business (blocks logins, reversible, reason required, owner only). Impersonation (owner
+   only, reason required, 30-minute limit, visible banner, every action logged, cannot change
+   passwords or payments).
+2. **Account recovery:** forgot-password email link, only if an email sender is approved.
+   Suspended or revoked accounts cannot reset themselves; the owner must approve.
+3. **Customisation:** each user chooses their own home page, menu order and which tabs
+   show. Hidden tabs stay reachable from search. Roles still decide what is allowed; the
+   server enforces this, not the screen.
+4. **Built-in guide:** a "How do I…?" page in the app, with one page per journey (sign in,
+   add a lead, reply, send a quote, record a payment, add a partner, invite a team member,
+   connect a webhook). The same text goes in `docs/`.
+5. **Usability test:** a walk-through by someone who has never used the CRM, with the
+   observed steps and time taken written into this doc.
+
+### 13.4 Decisions needed before building
+
+1. Lead delete: owner and manager only, soft delete with 60-day restore, typed "DELETE"?
+2. Impersonation: owner only, 30-minute limit, reason required, banner shown, and the
+   impersonated user is told afterwards? Yes or no?
+3. Forgot password: which email service should send the reset link? Until one is chosen,
+   the owner resets passwords manually.
+4. Suspending a business: a new "suspended" state that blocks logins (recommended), or keep
+   the existing agent pause only?
+5. Where the how-to guide lives: inside the app, in `docs/`, or both?
+6. File limit: the project is at 623 files, over the 614 limit. Candidates to remove are in
+   section 13.5. Approve which ones to delete?
+
+### 13.5 Size note (2026-12-06)
+
+- Snapshot measure, same exclusions as before: 623 files, 104,282,983 bytes (99.5 MiB).
+  The file count is 9 over the 614 limit. The byte limit is met.
+- Candidates, not deleted: `/home/user/hero_preview.png`, `/home/user/cover_check.png`,
+  `/home/user/ui-verification/`, `/home/user/qa-audit/`,
+  `/home/user/realtor-vercel-preview-update.zip`,
+  `/home/user/pending-work/fixes-2026-12-04-on-4266cb6.patch` (superseded by `patches/`),
+  and `/home/user/workspace-recovery/local-postgres-private.tar.xz` (private DB archive;
+  owner decision).
