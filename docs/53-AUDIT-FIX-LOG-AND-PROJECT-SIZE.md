@@ -410,3 +410,26 @@ Snapshot-rule measure after 1.41.3 (`find` with the snapshot exclusions):
   `realtor-estates/.git` and `realtor-estates-website/.git`. Git does not run them; they hold
   no history, no refs and no objects. Nothing else was deleted.
 - after cleanup: 596 files, 104,237,880 bytes (99.4 MiB)
+
+## 15. Today count: one total everywhere (version 1.41.4, 2026-12-06)
+
+**Owner decision (B), given in chat:** the sidebar badge includes new leads.
+
+Rule now: "people who need a reply now" = overdue people + new leads (the server's
+`sla.overdue + sla.due_soon`, sent as `sla.to_reply`).
+
+| Place | Shows |
+|---|---|
+| Today, top chip "N to reply" | overdue + new |
+| Today, "Reply now" heading | overdue + new (same number as the chip) |
+| Menu badge next to Today (and "Need a reply") | overdue + new |
+
+Layout change: the separate "New leads" section is folded into "Reply now". Overdue people come
+first (red, "Reply now" button), then new leads (blue, "Reply" button). Each section lists up to 8
+people. Overdue to-dos stay in their own section and are not in the count.
+
+Code: `web/js/views-workspaces.js` (one total, merged list), `web/js/core.js` (`slaToReply` for the
+badge), `app/api.py` (`sla.to_reply`). Tests: `tests/test_today_counts.py` (6). Guide:
+`docs/55` Journey 3.
+
+Earlier rule (1.41.2, section 12: heading = overdue people only) is replaced by this section.

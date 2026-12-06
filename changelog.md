@@ -1,3 +1,11 @@
+## 1.41.4 — 2026-12-06 (Today: one number for "to reply")
+
+- Owner decision B: the Today heading "Reply now", the "N to reply" chip and the sidebar badge
+  all show overdue people plus new leads. Before, the heading and badge showed overdue only.
+- "New leads" is folded into "Reply now" (overdue first, then new leads). No duplicate listing.
+- Server adds `sla.to_reply` to the bootstrap response; the badge reads it.
+- Tests: `tests/test_today_counts.py` now 6 (was 4). Details: `docs/53` section 15.
+
 ## 1.41.3 — 2026-12-06 (Owner and manager can delete a lead; Deleted leads with 60-day restore)
 
 Full write-up: `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`, section 14. How-to: `docs/55-HOW-TO-USE-THE-CRM.md`.

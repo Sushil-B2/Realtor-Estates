@@ -20,7 +20,7 @@ const RE = (window.RE = {
     installPrompt: null,
     pending: 0,
     inboxBadge: 0,
-    slaOverdue: 0,
+    slaToReply: 0,
     paletteOpen: false,
     railCollapsed: false,
     theme: 'light',
@@ -674,7 +674,7 @@ function currentBadges() {
   return {
     inbox: RE.state.inboxBadge || 0,
     learning: RE.state.pending || 0,
-    sla: RE.state.slaOverdue || 0,
+    sla: RE.state.slaToReply || 0,
   };
 }
 
@@ -1338,7 +1338,8 @@ function applyBootstrapState(b) {
   if (b.me) { RE.state.me = b.me; RE.offlineOutbox.purgeForeign(); }
   RE.state.pending = b.pending_approvals || 0;
   RE.state.inboxBadge = b.inbox_unread || 0;
-  RE.state.slaOverdue = (b.sla && b.sla.overdue) || 0;
+  // 1.41.4: badge = overdue people + new leads (same number as Today's "to reply").
+  RE.state.slaToReply = b.sla ? (b.sla.to_reply != null ? b.sla.to_reply : (b.sla.overdue || 0)) : 0;
   const label = document.getElementById('live-label');
   if (label) {
     label.textContent = 'Online';

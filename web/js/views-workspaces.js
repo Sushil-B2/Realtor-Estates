@@ -63,6 +63,8 @@ RE.views.dashboard = async () => {
   const fresh = urgent.filter((u) => !isLate(u));
   const lateTotal = Math.max(sla.overdue || 0, late.length);
   const freshTotal = Math.max(sla.due_soon || 0, fresh.length);
+  // 1.41.4 (option B): one number for everyone who needs a reply now.
+  const toReply = Math.max(sla.to_reply || 0, lateTotal + freshTotal);
   const listed = new Set(urgent.map((u) => u.id));
   const hot = (tq.hot_leads || []).filter((h) => !listed.has(h.id)).slice(0, 5);
   const openTasks = (b.tasks || []).filter((t) => !t.done);
@@ -76,13 +78,16 @@ RE.views.dashboard = async () => {
 
   const sections = [
     tqSection({
-      id: 'tq-reply', tone: 'red', title: 'Reply now', count: lateTotal, more: 'sla',
-      empty: 'Nobody is waiting too long. Nice work.',
+      id: 'tq-reply', tone: 'red', title: 'Reply now', count: toReply, more: 'sla',
+      empty: 'Nobody needs a reply right now. Nice work.',
       rows: [
-        ...late.slice(0, 5).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
+        ...late.slice(0, 8).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
           why: where(`Waiting ${waitedFor(u.sla.overdue_sec)} too long`, u.source, u.city),
           btn: 'Reply now', btnAct: 'open-lead', btnId: u.id, primary: true })),
-      ],
+        ...fresh.slice(0, 8).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
+          why: where(`Reply within ${waitedFor(u.sla && u.sla.remaining_sec)}`, u.source, u.city),
+          btn: 'Reply', btnAct: 'open-lead', btnId: u.id })),
+      ].slice(0, 8),
     }),
     lateTasks.length ? tqSection({
       id: 'tq-overdue', tone: 'red', title: 'Overdue to-dos', count: lateTasks.length,
@@ -96,13 +101,6 @@ RE.views.dashboard = async () => {
       rows: tq.missed_calls.slice(0, 5).map((m) => tqRow({ openAct: 'open-lead', openId: m.contact_id, name: m.contact_name,
         why: `Called ${timeAgo(m.at)} · nobody answered`, btn: 'Open', btnAct: 'open-lead', btnId: m.contact_id })),
     }) : '',
-    tqSection({
-      id: 'tq-new', tone: 'blue', title: 'New leads', count: freshTotal, more: 'sla',
-      empty: 'No new leads right now.',
-      rows: fresh.slice(0, 5).map((u) => tqRow({ openAct: 'open-lead', openId: u.id, name: u.name,
-        why: where(`Reply within ${waitedFor(u.sla && u.sla.remaining_sec)}`, u.source, u.city),
-        btn: 'Reply', btnAct: 'open-lead', btnId: u.id })),
-    }),
     tqSection({
       id: 'tq-visits', tone: 'blue', title: visitsToday.length || !visitsShown.length ? 'Site visits today' : 'Next site visits',
       count: visitsToday.length, more: 'visits',
@@ -134,7 +132,6 @@ RE.views.dashboard = async () => {
     }),
   ];
 
-  const toReply = lateTotal + freshTotal;
   const nothing = !toReply && !lateTasks.length && !visitsToday.length && !(tq.hot_count) && !(tq.waiting_count) && !(tq.missed_count) && !laterTasks.length;
   const chip = (target, tone, n, text) => `<button type="button" class="tq-chip" data-act="scroll-to" data-target="${target}"><span class="tdot ${tone}" aria-hidden="true"></span><b>${fmtNum(n)}</b> ${esc(text)}</button>`;
   return {

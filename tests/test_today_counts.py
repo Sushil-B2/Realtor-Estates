@@ -5,6 +5,10 @@ count of people to reply to, so it showed 16 while the sidebar badge and the
 "to reply" chip showed 11. The heading now counts people only, and overdue
 to-dos sit in their own "Overdue to-dos" section.
 
+1.41.4 (owner decision B): one number, "people who need a reply now" = overdue people plus
+new leads. The "Reply now" heading, the "to reply" chip and the sidebar badge all show it.
+New leads are listed inside "Reply now"; there is no separate "New leads" section any more.
+
 The real `RE.views.dashboard` is run in Node with stub helpers and sample data,
 so the tests exercise the shipped code, not a copy.
 """
@@ -46,6 +50,14 @@ ctx.RE.views.dashboard().then((page) => {
     reply: count('tq-reply'),
     overdue: count('tq-overdue'),
     chipToReply: chip ? Number(chip[1]) : null,
+    replyRows: (() => {
+      const i = html.indexOf('id="tq-reply"');
+      if (i < 0) return null;
+      let seg = html.slice(i + 10);
+      const j = seg.indexOf('<section');
+      if (j >= 0) seg = seg.slice(0, j);
+      return (seg.match(/class="tq-row"/g) || []).length;
+    })(),
   }));
 });
 """
@@ -109,15 +121,29 @@ def test_no_overdue_todo_section_when_none_are_overdue(run_dashboard):
     assert got["overdue"] is None
 
 
-def test_chip_adds_new_leads_but_heading_does_not(run_dashboard):
-    """New leads count in the chip only; the heading keeps to overdue people."""
+def test_heading_and_chip_show_the_same_total(run_dashboard):
+    """11 overdue people plus 3 new leads: heading and chip both say 14 (decision B)."""
     got = run_dashboard(_fixture(11, 3, OLD_TASKS))
-    assert got["reply"] == 11
+    assert got["reply"] == 14
     assert got["chipToReply"] == 14
     assert got["overdue"] == 5
 
 
-def test_source_has_no_combined_reply_count():
+def test_new_leads_are_listed_under_reply_now(run_dashboard):
+    got = run_dashboard(_fixture(2, 3, []))
+    assert got["reply"] == 5
+    assert got["replyRows"] == 5
+
+
+def test_source_has_one_total_and_no_separate_new_leads_section():
     text = WORKSPACES_JS.read_text(encoding="utf-8")
     assert "lateTotal + lateTasks.length" not in text
-    assert "count: lateTotal, more: 'sla'" in text
+    assert "count: toReply, more: 'sla'" in text
+    assert "id: 'tq-new'" not in text
+
+
+def test_sidebar_badge_and_server_use_the_same_total():
+    core = (ROOT / "web" / "js" / "core.js").read_text(encoding="utf-8")
+    assert "slaToReply" in core and "b.sla.to_reply" in core
+    api = (ROOT / "app" / "api.py").read_text(encoding="utf-8")
+    assert '"to_reply": sla_overdue + sla_due_soon' in api

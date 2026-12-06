@@ -5840,6 +5840,7 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
         "sla": {
             "overdue": sla_overdue,
             "due_soon": sla_due_soon,
+            "to_reply": sla_overdue + sla_due_soon,
             "met": sla_met,
             "urgent": urgent_leads[:8],
         },

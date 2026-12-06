@@ -6,7 +6,7 @@ lawful lead extraction, funnels + public website, social scheduling, paid campai
 forecasting, and a security operations console with an offensive verification agent.
 
 > **Status:** working vertical slice — real server, real crypto, real guardrails, seeded demo tenant.
-> Not a mock-up: 314 API routes, 707 test functions (757 collected cases), 53 external red-team checks, 37 live proof scripts,
+> Not a mock-up: 314 API routes, 709 test functions (759 collected cases), 53 external red-team checks, 37 live proof scripts,
 > an adversarial testing agent with a hard policy gate, and no mandatory third-party runtime dependency
 > (`psycopg` only when the store runs on Postgres — which the demo now does).
 
@@ -167,8 +167,8 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 |---|---|---|
 | API routes | `app/api.py` | **314** |
 | Collections | `app/store.py` | **34** |
-| Test functions | `tests/` (60 files) | **707** |
-| Test cases collected | `pytest --collect-only` | **757** |
+| Test functions | `tests/` (60 files) | **709** |
+| Test cases collected | `pytest --collect-only` | **759** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |

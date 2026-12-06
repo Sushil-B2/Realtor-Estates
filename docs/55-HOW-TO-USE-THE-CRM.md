@@ -42,18 +42,18 @@ Items you cannot use do not appear in your menu. This is on purpose.
 ## Journey 3: Start your day on Today
 
 1. Click **Today** in the menu. It opens **My day**.
-2. Work down the sections in this order:
-   - **Reply now**: people waiting too long for an answer. Press **Reply now** on a row to open them.
-   - **Overdue to-dos**: tasks past their date. Press **Done** when finished.
-   - **New leads**: people who have not had a first reply.
-   - **Site visits today** (or **Next site visits**).
-   - **Hot leads**.
-   - **Deals waiting for you**.
-   - **To-do**: later tasks.
-3. To see everything in a section, press **See all** at the right of its heading.
+2. The top of the page shows **N to reply**. This is the number of people who need an answer
+   now. The same number appears as the badge next to **Today** in the menu.
+3. Work down the **Reply now** section. It lists two kinds of people:
+   - First, people **waiting too long** (red). Press **Reply now** on their row to open them.
+   - Then **new leads** (blue) who still have time. Press **Reply** on their row.
+4. Then the other sections: **Overdue to-dos** (press **Done** when finished), **Missed calls**,
+   **Site visits today** (or **Next site visits**), **Hot leads**, **Deals waiting for you**,
+   and **To-do** (later tasks).
+5. To see everyone in a section, press **See all** at the right of its heading.
 
-The numbers next to each heading are counts. **Reply now** and **New leads** each count
-their own people; the menu badge shows the same number as **Reply now**.
+The number next to **Reply now** is the same as the number at the top and the menu badge. To-dos
+are not counted in it.
 
 ---
 
