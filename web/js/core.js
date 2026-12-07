@@ -563,7 +563,9 @@ function barRow(label, value, max, color = '#4f46e5', suffix = '') {
 }
 
 /* ------- Simple navigation: 8 hubs in the order of the daily work (docs/52) ------- */
-const ROLE_RANK = { channel_partner: 0, viewer: 1, agent: 2, manager: 3, admin: 4, owner: 5 };
+// 1.42.4: Admin is removed from the workspace hierarchy. A stored 'admin' reads as 'manager'.
+const ROLE_RANK = { channel_partner: 0, viewer: 1, agent: 2, manager: 3, owner: 4 };
+const LEGACY_ROLE = { admin: 'manager' };
 const ROLE_NAMES = { owner: 'Owner', admin: 'Admin', manager: 'Manager', agent: 'Sales agent', viewer: 'Viewer', channel_partner: 'Partner' };
 
 function currentRole() {
@@ -573,6 +575,8 @@ function currentRole() {
 /* Hiding a page keeps each role's menu short. It is not a security boundary:
    the server checks the role on every request. */
 function roleAllows(minRole, role = currentRole()) {
+  role = LEGACY_ROLE[role] || role;
+  minRole = LEGACY_ROLE[minRole] || minRole;
   return !minRole || (ROLE_RANK[role] || 0) >= (ROLE_RANK[minRole] || 0);
 }
 
@@ -639,11 +643,11 @@ const WORKSPACES = [
     tabs: [
       { id: 'settings', label: 'My account', icon: 'user', hint: 'Your sign-in, your devices and how the app looks.' },
       { id: 'owner', label: 'Team & billing', icon: 'crown', minRole: 'owner', hint: 'Invite people, set roles and see your plan.' },
-      { id: 'integrations', label: 'Connections', icon: 'plug', minRole: 'admin', hint: 'Link WhatsApp, phone, email and other apps.' },
+      { id: 'integrations', label: 'Connections', icon: 'plug', minRole: 'manager', hint: 'Link WhatsApp, phone, email and other apps.' },
       { id: 'agents', label: 'AI helpers', icon: 'bot', minRole: 'manager', hint: 'Set up the AI helpers and what they may do.' },
       { id: 'automation', label: 'Automations', icon: 'bolt', minRole: 'manager', hint: 'Jobs that run by themselves, like follow-up reminders.' },
       { id: 'ailab', label: 'AI test lab', icon: 'sliders', minRole: 'manager', hint: 'Try AI tools safely. Nothing is sent to anyone.' },
-      { id: 'security', label: 'Security', icon: 'shieldCheck', minRole: 'admin', hint: 'Safety checks, privacy rules and the record of changes.' },
+      { id: 'security', label: 'Security', icon: 'shieldCheck', minRole: 'manager', hint: 'Safety checks, privacy rules and the record of changes.' },
     ],
   },
 ];
@@ -1094,7 +1098,7 @@ function openPalette() {
     { label: 'See free plots and flats', route: 'units', icon: 'grid' },
     { label: 'Make a cost sheet', act: 'govt-cost-sheet-modal', icon: 'receipt' },
     { label: 'Test an AI call (practice only)', act: 'voice-test-quick', icon: 'phone', minRole: 'manager' },
-    { label: 'Run a security check', act: 'run-redline', icon: 'shieldCheck', minRole: 'admin' },
+    { label: 'Run a security check', act: 'run-redline', icon: 'shieldCheck', minRole: 'manager' },
   ].filter((a) => roleAllows(a.minRole, role));
   const all = [...actions, ...navItems];
   const el = document.createElement('div');

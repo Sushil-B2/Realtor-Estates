@@ -69,7 +69,7 @@ from . import agency_growth_suite as ags_mod
 from . import enterprise_observability_sso as eos_mod
 from .store import STORE, Store, nid, now
 
-ROLE_RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "admin": 4, "owner": 5}
+ROLE_RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "owner": 4}
 # A partner is a login, but only into the partner portal. Every route it may
 # reach is under this prefix; anything else is a 403, including routes it
 # would otherwise pass a role check for.
@@ -146,8 +146,9 @@ class Ctx:
         A lower role already committed to the user's row wins immediately, even if
         a distributed epoch update is unavailable on another instance.
         """
-        claimed = str(self.claims.get("role") or "viewer")
-        current = str(self.user.get("role") or claimed)
+        # 1.42.4: a stored or signed "admin" is read as "manager" (Admin is removed from the hierarchy).
+        claimed = perm_mod.normalise_role(self.claims.get("role") or "viewer")
+        current = perm_mod.normalise_role(self.user.get("role") or claimed)
         return current if ROLE_RANK.get(current, 0) < ROLE_RANK.get(claimed, 0) else claimed
 
     def can(self, action: str) -> bool:
@@ -158,17 +159,17 @@ class Ctx:
         if action == "delete_lead":
             return perm_mod.allowed(self.tenant, {**(self.user or {}), "role": r}, "records.delete")
         return {
-            "pii:read": r in ("owner", "admin", "manager"),
-            "write": r in ("owner", "admin", "manager", "agent"),
-            "manage_users": r in ("owner", "admin"),
-            "manage_tenant": r in ("owner", "admin"),
-            "decide_learning": r in ("owner", "admin", "manager"),
-            "run_redline": r in ("owner", "admin"),
+            "pii:read": r in ("owner", "manager"),
+            "write": r in ("owner", "manager", "agent"),
+            "manage_users": r in ("owner", "manager"),
+            "manage_tenant": r in ("owner", "manager"),
+            "decide_learning": r in ("owner", "manager"),
+            "run_redline": r in ("owner", "manager"),
             "kill_switch": r == "owner",
             # channel partners: approving a claim binds the firm to pay a
             # commission, so it is a manager decision; paying one is not.
-            "approve_cp": r in ("owner", "admin", "manager"),
-            "pay_partner": r in ("owner", "admin"),
+            "approve_cp": r in ("owner", "manager"),
+            "pay_partner": r in ("owner", "manager"),
         }.get(action, False)
 
     # Actions a half-authenticated session may not take. Any workspace can demand
@@ -534,12 +535,12 @@ def auth_login(ctx: Ctx) -> dict:
     issued = _start_session(ctx, u, tenant, amr=["pwd"])
     r_role = u.get("role", "viewer")
     perms = {
-        "pii:read": r_role in ("owner", "admin", "manager"),
-        "write": r_role in ("owner", "admin", "manager", "agent"),
-        "manage_users": r_role in ("owner", "admin"),
-        "manage_tenant": r_role in ("owner", "admin"),
-        "decide_learning": r_role in ("owner", "admin", "manager"),
-        "run_redline": r_role in ("owner", "admin"),
+        "pii:read": r_role in ("owner", "manager"),
+        "write": r_role in ("owner", "manager", "agent"),
+        "manage_users": r_role in ("owner", "manager"),
+        "manage_tenant": r_role in ("owner", "manager"),
+        "decide_learning": r_role in ("owner", "manager"),
+        "run_redline": r_role in ("owner", "manager"),
         "kill_switch": r_role == "owner",
     }
     mfa_st = _mfa_state(u, tenant)
@@ -549,7 +550,7 @@ def auth_login(ctx: Ctx) -> dict:
             "id": u["id"],
             "name": u["name"],
             "email": u["email"],
-            "role": u["role"],
+            "role": perm_mod.normalise_role(u["role"]),
             "mfa_enabled": u.get("mfa_enabled"),
             "mfa_enrolled": bool(u.get("mfa_enrolled")),
             "mfa": mfa_st,
@@ -872,7 +873,7 @@ def auth_login_mfa(ctx: Ctx) -> dict:
     issued = _start_session(ctx, u, tenant, amr=["pwd", method])
     return {
         **issued,
-        "user": {"id": u["id"], "name": u["name"], "email": u["email"], "role": u["role"],
+        "user": {"id": u["id"], "name": u["name"], "email": u["email"], "role": perm_mod.normalise_role(u["role"]),
                  "mfa_enabled": u.get("mfa_enabled"), "mfa_enrolled": True},
         "mfa": _mfa_state({**u, "mfa_enrolled": True}, tenant),
         "tenant": {"id": tenant.get("id"), "name": tenant.get("name"),
@@ -1197,7 +1198,7 @@ def auth_refresh(ctx: Ctx) -> dict:
         "expires_in": sess.ACCESS_TTL,
         "refresh_expires_in": max(0, int(row.get("expires_at") or 0) - now()),
         "session": sess.public(row, row["id"]),
-        "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"]},
+        "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": perm_mod.normalise_role(user["role"])},
     }
     if (ctx.query.get("refresh", [""])[0] or "").lower() == "body":
         body["refresh_token"] = new_token
@@ -1502,7 +1503,7 @@ def tenant_users(ctx: Ctx) -> dict:
                 "id": u["id"],
                 "name": u["name"],
                 "email": u["email"],
-                "role": u["role"],
+                "role": perm_mod.normalise_role(u["role"]),
                 "active": u.get("active", True),
                 "mfa_enabled": bool(u.get("mfa_enrolled")),   # what the column claims
                 "mfa_enrolled": bool(u.get("mfa_enrolled")),
@@ -1536,11 +1537,11 @@ def tenant_invite(ctx: Ctx) -> dict:
     # through /cp/partners so it carries a firm, a commission rate and a
     # protection window. A bare partner seat with none of those is a bug waiting
     # to happen at payout time.
-    if role not in ("admin", "manager", "agent", "viewer"):
-        raise ApiError(400, "VALIDATION_FAILED", "Role must be admin, manager, agent or viewer.")
-    if role == "admin" and ctx.role != "owner":
-        # 1.42.4: an Admin is created by the Owner only, with or without settings (decision 2026-12-07).
-        raise ApiError(403, "FORBIDDEN_SCOPE", "Only the Owner creates an Admin sign-in.")
+    if role not in ("manager", "agent", "viewer"):
+        raise ApiError(400, "VALIDATION_FAILED", "Role must be manager, agent or viewer.")
+    if role == "manager" and ctx.role != "owner":
+        # 1.42.4/1.42.4: a Manager (the old Admin rights) is created by the Owner only, with or without settings.
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only the Owner creates a Manager sign-in.")
     if ctx.role != "owner" and perm_mod.RANK[role] > perm_mod.RANK.get(ctx.role, 0):
         raise ApiError(403, "FORBIDDEN_SCOPE", "You can only create sign-ins at your own role or below it.")
     if own_perms:
@@ -2837,7 +2838,7 @@ def deals_advance(ctx: Ctx) -> dict:
     try:
         gate = vt.check_transition(deal, target, role, visits)
     except vt.StageError as exc:
-        if not (force and role in ("owner", "admin")):
+        if not (force and role in ("owner", "manager")):
             raise ApiError(409, exc.code, exc.message, [exc.details])
         # An override is allowed, but it is never quiet.
         ctx.audit("deal.stage_forced", deal["id"], {"from": deal.get("stage"), "to": target, "blocked_by": exc.code})
@@ -2848,7 +2849,7 @@ def deals_advance(ctx: Ctx) -> dict:
     # 7/12 clearance before Agreement or Registration (unless owner/admin forces).
     if deal.get("property_id") and target in ("token", "agreement", "registration"):
         prop_row = ctx.store.get("properties", ctx.tid, deal["property_id"])
-        if prop_row and prop_row.get("revenue_vault") and not (force and role in ("owner", "admin")):
+        if prop_row and prop_row.get("revenue_vault") and not (force and role in ("owner", "manager")):
             rev_clear = gsc_mod.evaluate_revenue_clearance(prop_row)
             if target == "token" and not rev_clear.get("can_accept_token", True):
                 blk = rev_clear["blockers"][0]
@@ -3125,7 +3126,7 @@ def units_release(ctx: Ctx) -> dict:
             raise ApiError(404, "NOT_FOUND", "Unit not found.")
         holder = (unit.get("block") or {}).get("deal_id") or (unit.get("booking") or {}).get("deal_id")
         # Releasing someone else's hold is a manager action, not an agent convenience.
-        if holder and holder != deal_id_req and ctx.role not in ("owner", "admin", "manager"):
+        if holder and holder != deal_id_req and ctx.role not in ("owner", "manager"):
             raise ApiError(403, "FORBIDDEN_SCOPE", "Only a manager can release another deal's hold.")
         try:
             patch = ivt.apply_release(unit, by=ctx.user.get("id", ""), deal_id=deal_id_req, at=now())
@@ -5659,7 +5660,7 @@ def social_create(ctx: Ctx) -> dict:
 def social_patch(ctx: Ctx) -> dict:
     ctx.require("write")
     patch = sec.pick(ctx.body, {"status", "scheduled_at", "text", "channel"})
-    if patch.get("status") == "published" and ctx.role not in ("owner", "admin", "manager"):
+    if patch.get("status") == "published" and ctx.role not in ("owner", "manager"):
         raise ApiError(403, "FORBIDDEN_SCOPE", "Publishing requires a manager or above (brand-safety gate).")
     p = ctx.store.update("social", ctx.tid, ctx.params["sid"], patch)
     if not p:
@@ -7323,7 +7324,7 @@ def security_guardrail_eval(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/social/(?P<sid>[\w]+)/publish")
 def social_publish_route(ctx: Ctx) -> dict:
-    if ctx.role not in ("owner", "admin", "manager"):
+    if ctx.role not in ("owner", "manager"):
         raise ApiError(403, "FORBIDDEN_SCOPE", "Publishing requires a manager or above (brand-safety gate).")
     post = ctx.store.get("social", ctx.tid, ctx.params["sid"])
     if not post:
@@ -7609,7 +7610,7 @@ def voice_inbound_webhook(ctx: Ctx) -> dict:
 @route("GET", r"/api/v1/push/subscriptions")
 def push_subscriptions_get(ctx: Ctx) -> dict:
     ctx.require("write")
-    uid = "" if ctx.role in ("owner", "admin") else ctx.user.get("id", "")
+    uid = "" if ctx.role in ("owner", "manager") else ctx.user.get("id", "")
     subs = p3_mod.list_push_subscriptions(ctx.tenant, user_id=uid)
     return {"subscriptions": subs, "count": len(subs)}
 
@@ -7635,7 +7636,7 @@ def push_subscribe_delete(ctx: Ctx) -> dict:
         ctx.tenant,
         ctx.params["sid"],
         user_id=ctx.user.get("id", ""),
-        is_admin=ctx.role in ("owner", "admin"),
+        is_admin=ctx.role in ("owner", "manager"),
     )
     if not removed:
         raise ApiError(404, "NOT_FOUND", "Subscription not found.")
@@ -8673,7 +8674,7 @@ def deal_invoice(ctx: Ctx) -> dict:
                        f"Deal {deal['id']} already has {already[0]['number']} issued. "
                        "Pass force=true (owner only) to issue another, e.g. a revised invoice.",
                        [{"number": already[0]["number"], "total_paise": already[0].get("total_paise")}])
-    if already and ctx.body.get("force") and ctx.role not in ("owner", "admin"):
+    if already and ctx.body.get("force") and ctx.role not in ("owner", "manager"):
         raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner or admin can issue a second invoice for a deal.")
     if not (deal.get("commission") or {}).get("gross"):
         try:
@@ -9151,12 +9152,12 @@ def public_grievance_submit(ctx: Ctx) -> dict:
     }
 
 
-@route("GET", r"/api/v1/security/hardening-status", min_role="admin")
+@route("GET", r"/api/v1/security/hardening-status", min_role="manager")
 def security_hardening_status(ctx: Ctx) -> dict:
     return hard_mod.hardening_posture(ctx.store, ctx.tid)
 
 
-@route("POST", r"/api/v1/security/hardening-self-test", min_role="admin")
+@route("POST", r"/api/v1/security/hardening-self-test", min_role="manager")
 def security_hardening_self_test(ctx: Ctx) -> dict:
     res = hard_mod.run_hardening_self_test(ctx.store, ctx.tid)
     ctx.audit("security.hardening_self_test", ctx.tid, {"ok": res["ok"], "passed": res["passed"], "total": res["total"]})
@@ -9191,12 +9192,12 @@ def openapi_spec_route(ctx: Ctx) -> dict:
     return mcp_mod.build_openapi_spec(ROUTES, globals())
 
 
-@route("GET", r"/api/v1/oauth/apps", min_role="admin")
+@route("GET", r"/api/v1/oauth/apps", min_role="owner")
 def oauth_apps_list(ctx: Ctx) -> dict:
     return {"apps": mcp_mod.list_oauth_apps(ctx.tenant), "valid_scopes": sorted(mcp_mod.VALID_OAUTH_SCOPES)}
 
 
-@route("POST", r"/api/v1/oauth/apps", min_role="admin")
+@route("POST", r"/api/v1/oauth/apps", min_role="owner")
 def oauth_apps_register(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     try:
@@ -9248,7 +9249,7 @@ def _ags_call(fn, *args, **kwargs):
         raise ApiError(exc.status, exc.code, exc.message)
 
 
-@route("GET", r"/api/v1/agency/whitelabel", min_role="admin")
+@route("GET", r"/api/v1/agency/whitelabel", min_role="owner")
 def agency_whitelabel_get(ctx: Ctx) -> dict:
     return {"ok": True, "white_label": dict((ctx.tenant or {}).get("white_label") or {})}
 
@@ -9985,7 +9986,7 @@ def workflow_dag_validate(ctx: Ctx) -> dict:
     return _ags_call(ags_mod.validate_and_compile_workflow_dag, ctx.tenant, ctx.body or {})
 
 
-@route("POST", r"/api/v1/workflows/(?P<wid>[a-zA-Z0-9_-]+)/dag", min_role="admin")
+@route("POST", r"/api/v1/workflows/(?P<wid>[a-zA-Z0-9_-]+)/dag", min_role="manager")
 def workflow_dag_save(ctx: Ctx) -> dict:
     wid = ctx.params["wid"]
     wf = ctx.store.get("automations", ctx.tid, wid)
@@ -10059,7 +10060,7 @@ def calendar_ical_export(ctx: Ctx) -> dict:
     return {"ok": True, "ics": ics}
 
 
-@route("POST", r"/api/v1/email/deliverability/check", min_role="admin")
+@route("POST", r"/api/v1/email/deliverability/check", min_role="manager")
 def email_deliverability_check(ctx: Ctx) -> dict:
     return {"ok": True, **_ags_call(ags_mod.check_email_deliverability, ctx.store, ctx.tid, ctx.body or {})}
 
@@ -10091,13 +10092,13 @@ def _eos_call(fn, *args, **kwargs):
         raise ApiError(exc.status, exc.code, exc.message)
 
 
-@route("GET", r"/api/v1/observability/traces", min_role="admin")
+@route("GET", r"/api/v1/observability/traces", min_role="manager")
 def observability_traces_list(ctx: Ctx) -> dict:
     lim = int((ctx.query.get("limit") or ["50"])[0])
     return {"ok": True, **eos_mod.list_tenant_traces(ctx.tid, limit=lim)}
 
 
-@route("GET", r"/api/v1/observability/otlp", min_role="admin")
+@route("GET", r"/api/v1/observability/otlp", min_role="manager")
 def observability_otlp_export(ctx: Ctx) -> dict:
     lim = int((ctx.query.get("limit") or ["100"])[0])
     return eos_mod.export_tenant_otlp(ctx.tid, limit=lim)
@@ -10108,7 +10109,7 @@ def observability_otlp_flush(ctx: Ctx) -> dict:
     return _eos_call(eos_mod.flush_otlp_collector, ctx.tenant, ctx.tid)
 
 
-@route("GET", r"/api/v1/sso/config", min_role="admin")
+@route("GET", r"/api/v1/sso/config", min_role="owner")
 def enterprise_sso_config_get(ctx: Ctx) -> dict:
     raw = dict((ctx.tenant or {}).get("enterprise_sso") or {})
     raw.pop("client_secret_sealed", None)
@@ -10195,7 +10196,7 @@ def resolve_neon_auth_identity(store: Store, token: str) -> tuple[dict, dict, di
     claims = {
         "uid": user["id"],
         "tid": user["tenant_id"],
-        "role": user["role"],
+        "role": perm_mod.normalise_role(user["role"]),
         "sid": sid,
         "amr": ["neon_auth"],
     }

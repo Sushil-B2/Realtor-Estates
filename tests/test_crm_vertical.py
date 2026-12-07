@@ -205,10 +205,11 @@ def test_a_rejected_document_does_not_open_the_gate():
         vt.check_transition(deal, "token", "agent", [a_visit()])
 
 
-def test_backwards_move_needs_owner_or_admin():
+def test_backwards_move_needs_owner_or_manager():
     deal = a_deal(stage="negotiation")
     assert not vt.can_move("negotiation", "qualified", "agent")
-    assert vt.can_move("negotiation", "qualified", "admin")
+    assert vt.can_move("negotiation", "qualified", "manager")  # 1.42.4: Admin's rights are Manager's
+    assert not vt.can_move("negotiation", "qualified", "admin")  # Admin is no longer a role
     with pytest.raises(vt.StageError) as exc:
         vt.check_transition(deal, "qualified", "agent", [])
     assert exc.value.code == "STAGE_REGRESSION_FORBIDDEN"

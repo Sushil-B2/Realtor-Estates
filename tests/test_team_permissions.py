@@ -36,8 +36,8 @@ def test_the_defaults_match_the_prd_for_each_role():
 
 
 def test_the_owners_table_lowers_a_role_and_the_owner_is_never_restricted():
-    tenant = {"id": "t1", "permission_table": {"admin": {"records.delete": False}, "owner": {"records.edit": False}}}
-    assert perm.effective(tenant, _u("admin"))["records.delete"] is False
+    tenant = {"id": "t1", "permission_table": {"manager": {"records.delete": False}, "owner": {"records.edit": False}}}
+    assert perm.effective(tenant, _u("manager"))["records.delete"] is False
     assert perm.effective(tenant, _u("owner"))["records.edit"] is True
     table, problems = perm.clean_table({"owner": {"records.edit": False}})
     assert problems and "'owner' is not a role" in problems[0]  # the owner's table cannot be written
@@ -52,9 +52,10 @@ def test_a_member_can_be_narrowed_but_never_widened_past_the_role():
 
 
 def test_the_table_check_names_each_problem_in_plain_words():
-    table, problems = perm.clean_table({"admin": {"records.nope": True, "records.edit": "yes"},
-                                        "wizard": {"records.edit": True}})
-    assert table == {"admin": {}}
+    table, problems = perm.clean_table({"manager": {"records.nope": True, "records.edit": "yes"},
+                                        "wizard": {"records.edit": True}, "admin": {"records.edit": True}})
+    assert table == {"manager": {}}
+    assert any("'admin' is not a role" in p for p in problems)  # 1.42.4: Admin is no longer a role
     assert any("records.nope" in p for p in problems)
     assert any("must be on or off" in p for p in problems)
     assert any("'wizard' is not a role" in p for p in problems)
@@ -125,7 +126,8 @@ def test_only_the_owner_sees_or_sets_the_table(workspace):
     tid, name, s = workspace
     status, body, _ = s.call("GET", "/api/v1/tenant/permissions")
     assert status == 200 and {c["id"] for c in body["capabilities"]} == set(perm.CAPABILITIES)
-    assert body["roles"]["admin"]["records.delete"] is True
+    assert body["roles"]["manager"]["records.delete"] is True
+    assert "admin" not in body["roles"]  # 1.42.4: Admin is removed from the hierarchy
     _new_member(s, "mgr.perm@team.example", "manager")
     mgr = Session()
     mgr.login("mgr.perm@team.example", PW)
@@ -166,13 +168,17 @@ def test_a_department_outside_the_list_is_refused(workspace):
     assert status == 422 and "department" in body["error"]["message"].lower()
 
 
-def test_a_manager_cannot_create_an_admin_or_grant_what_they_lack(workspace):
+def test_a_manager_cannot_create_a_manager_or_an_admin_but_may_grant_what_they_hold(workspace):
+    """1.42.4: Admin is gone, and a Manager is created by the Owner only (the same rule as the old Admin)."""
     tid, name, s = workspace
     _, mgr_body = _new_member(s, "mgr.two@team.example", "manager")
+    assert mgr_body["user"]["role"] == "manager"
     mgr = Session()
     mgr.login("mgr.two@team.example", PW)
-    status, body, _ = mgr.call("POST", "/api/v1/tenant/users", {"email": "adm.x@team.example", "role": "admin"})
+    status, body, _ = mgr.call("POST", "/api/v1/tenant/users", {"email": "mgr.x@team.example", "role": "manager"})
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    status, body, _ = mgr.call("POST", "/api/v1/tenant/users", {"email": "adm.x@team.example", "role": "admin"})
+    assert status == 400, body  # not a role any more
     status, body, _ = mgr.call("POST", "/api/v1/tenant/users", {"email": "agt.x@team.example", "role": "agent",
                                                                   "permissions": {"records.edit": True}})
     assert status == 200  # a manager holds records.edit, so it may give it
@@ -270,60 +276,58 @@ def test_erasure_clears_the_undo_history(workspace):
     assert "Kiran" not in str(body)
 
 
-def test_an_admin_may_delete_and_restore_a_lead(workspace):
-    """PRD section 11.1: Owner, Admin and Manager delete and restore leads. Admin is not excluded."""
+def test_a_manager_may_delete_and_restore_a_lead(workspace):
+    """PRD section 11.1: Owner and Manager delete and restore leads. Admin's rights are Manager's now (1.42.4)."""
     tid, name, s = workspace
     cid = _contact(s, "Sunita")
-    status, body = _new_member(s, "admin.team@team.example", "admin")
+    status, body = _new_member(s, "mgr.team@team.example", "manager")
     assert status == 200, body
-    admin = Session()
-    admin.login("admin.team@team.example", PW)
-    status, body, _ = admin.call("DELETE", f"/api/v1/contacts/{cid}", {"confirm": "DELETE", "reason": "duplicate"},
-                                 headers=step_up_headers(admin, "lead_delete", cid, password=PW))
+    manager = Session()
+    manager.login("mgr.team@team.example", PW)
+    status, body, _ = manager.call("DELETE", f"/api/v1/contacts/{cid}", {"confirm": "DELETE", "reason": "duplicate"},
+                                   headers=step_up_headers(manager, "lead_delete", cid, password=PW))
     assert status == 200, body
-    status, body, _ = admin.call("POST", f"/api/v1/leads/deleted/{cid}/restore")
+    status, body, _ = manager.call("POST", f"/api/v1/leads/deleted/{cid}/restore")
     assert status == 200, body
-    assert admin.call("GET", f"/api/v1/contacts/{cid}")[0] == 200
+    assert manager.call("GET", f"/api/v1/contacts/{cid}")[0] == 200
 
 
 # ============================================================ 1.42.4 review fixes
 
-def test_a_manager_cannot_change_an_admins_department_or_their_own(workspace):
-    """H1: the Owner alone changes a department, on every path, not only through the permissions field."""
+def test_a_manager_cannot_change_a_peers_department_or_their_own(workspace):
+    """H1: the Owner alone changes a department, on every path. A peer manager and self are refused too."""
     tid, name, s = workspace
-    _, adm = _new_member(s, "adm.dept@team.example", "admin")
-    admin_id = adm["user"]["id"]
+    _, peer = _new_member(s, "peer.dept@team.example", "manager")
     _, mgr = _new_member(s, "mgr.dept@team.example", "manager")
-    mgr_id = mgr["user"]["id"]
     manager = Session()
     manager.login("mgr.dept@team.example", PW)
-    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{admin_id}/access", {"department": "sales"})
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}/access", {"department": "sales"})
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
-    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{mgr_id}/access", {"department": "hr"})
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{mgr['user']['id']}/access", {"department": "hr"})
     assert status == 403
     # the Owner may, and the change is kept
-    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{admin_id}/access", {"department": "hr"})
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}/access", {"department": "hr"})
     assert status == 200 and body["user"]["department"] == "hr"
 
 
 def test_only_the_owner_changes_a_role(workspace):
-    """H1: rank is the Owner's to set. An Admin cannot move a peer, a manager or a team member."""
+    """H1: rank is the Owner's to set. A Manager cannot move a peer, a team member, or anyone else."""
     tid, name, s = workspace
-    _, adm = _new_member(s, "adm.role@team.example", "admin")
-    _, peer = _new_member(s, "peer.role@team.example", "admin")
+    _, peer = _new_member(s, "peer.role@team.example", "manager")
+    _, mgr = _new_member(s, "mgr.role@team.example", "manager")
     _, agt = _new_member(s, "agt.role@team.example", "agent")
-    admin = Session()
-    admin.login("adm.role@team.example", PW)
-    headers = step_up_headers(admin, "role_change", peer["user"]["id"], password=PW)
-    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}", {"role": "viewer"},
-                                 headers=headers)
+    manager = Session()
+    manager.login("mgr.role@team.example", PW)
+    headers = step_up_headers(manager, "role_change", peer["user"]["id"], password=PW)
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}", {"role": "viewer"},
+                                   headers=headers)
     assert status == 403 and "Only the Owner" in body["error"]["message"]
     # refused before any confirmation is asked for
-    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "manager"})
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "manager"})
     assert status == 403
     # the same value sent back is not a change, so it is not refused
-    headers = step_up_headers(admin, "role_change", agt["user"]["id"], password=PW)
-    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "agent"}, headers=headers)
+    headers = step_up_headers(manager, "role_change", agt["user"]["id"], password=PW)
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "agent"}, headers=headers)
     assert status == 200, body
     # the Owner may change a role
     headers = step_up_headers(s, "role_change", agt["user"]["id"], password="Child@Pass12345")
@@ -331,18 +335,18 @@ def test_only_the_owner_changes_a_role(workspace):
     assert status == 200 and body["user"]["role"] == "viewer"
 
 
-def test_an_admin_cannot_create_an_admin_with_or_without_settings(workspace):
-    """M3: only the Owner creates an Admin. The refusal is the same with or without settings."""
+def test_a_manager_cannot_create_a_manager_with_or_without_settings(workspace):
+    """M3, carried over to Manager: only the Owner creates a Manager, with or without settings."""
     tid, name, s = workspace
-    _new_member(s, "adm.maker@team.example", "admin")
-    admin = Session()
-    admin.login("adm.maker@team.example", PW)
-    status, body = _new_member(admin, "adm.new1@team.example", "admin")
+    _new_member(s, "mgr.maker@team.example", "manager")
+    manager = Session()
+    manager.login("mgr.maker@team.example", PW)
+    status, body = _new_member(manager, "mgr.new1@team.example", "manager")
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
-    status, body = _new_member(admin, "adm.new2@team.example", "admin", permissions={"records.edit": False})
+    status, body = _new_member(manager, "mgr.new2@team.example", "manager", permissions={"records.edit": False})
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
     # the Owner creates one
-    status, body = _new_member(s, "adm.new3@team.example", "admin")
+    status, body = _new_member(s, "mgr.new3@team.example", "manager")
     assert status == 200, body
 
 
@@ -421,3 +425,32 @@ def test_a_workspace_owner_cannot_reach_a_user_outside_the_workspace(owner, work
     assert status == 404, body
     status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{other}/access", {"department": "sales"})
     assert status == 404, body
+
+
+def test_a_stored_admin_reads_as_manager_and_admin_is_not_a_role():
+    """1.42.4: Admin is removed. Older rows that still say 'admin' get exactly Manager's rights, and the
+    Owner's table cannot name 'admin'."""
+    assert perm.normalise_role("admin") == "manager" and perm.normalise_role("agent") == "agent"
+    assert perm.normalise_role(None) == "viewer"
+    assert perm.effective(OWNER_T, _u("admin")) == perm.effective(OWNER_T, _u("manager"))
+    assert perm.ceiling(OWNER_T, "admin") == perm.ceiling(OWNER_T, "manager")
+    assert "admin" not in perm.ROLES and "admin" not in perm.RANK
+    _, problems = perm.clean_table({"admin": {"records.edit": True}})
+    assert problems
+
+
+def test_sso_oauth_and_white_label_are_the_owners_only_for_a_manager(workspace):
+    """1.42.4 (part 2): the Owner's decision. A Manager keeps payouts and the other Admin rights, but the
+    enterprise SSO config, OAuth apps and white-label settings are Owner-only, read and write."""
+    _tid, _name, owner_s = workspace
+    email = f"mgr-sso-{int(__import__('time').time())}@example.invalid"
+    status, _ = _new_member(owner_s, email, "manager")
+    assert status == 200
+    manager = Session()
+    manager.login(email, PW)
+    for method, path in (("GET", "/api/v1/sso/config"), ("GET", "/api/v1/oauth/apps"),
+                         ("GET", "/api/v1/agency/whitelabel")):
+        assert manager.call(method, path)[0] == 403, path
+    assert owner_s.call("GET", "/api/v1/sso/config")[0] == 200
+    assert owner_s.call("GET", "/api/v1/oauth/apps")[0] == 200
+    assert owner_s.call("GET", "/api/v1/agency/whitelabel")[0] == 200

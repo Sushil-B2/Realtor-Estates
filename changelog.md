@@ -1,4 +1,24 @@
-## 1.42.4 — 2026-12-07 (Team review fixes: who changes roles and departments)
+## 1.42.4 — 2026-12-07 (Team review fixes, who changes roles and departments, and Admin removed)
+
+### Admin removed from the workspace
+
+- Changed: the workspace hierarchy is Owner > Manager > Agent > Viewer. **Admin is removed.** Manager now holds
+  the rights Admin had. From the code diff, these moved from Admin to Manager:
+  - Capabilities: workspace settings (`manage_tenant`), the team directory (`manage_users`), run redline
+    (`run_redline`), decide learning, approve partner claims (`approve_cp`), pay partner payouts (`pay_partner`,
+    step-up MFA when the workspace requires it), read the usage ledger, and the security envelope status.
+  - Routes (`min_role` admin to manager): hardening status and self-test, workflow DAG, e-mail deliverability
+    check, observability traces and OTLP.
+- Still Owner-only: role changes (1.42.4 H1), ownership grants, kill switch, key re-wrap, usage adjustment,
+  payment gateway set-up, MFA reset on another account, enterprise SSO config (read and write), OAuth apps
+  (read and write), and white-label settings (read). Owner's decision, 2026-12-07. Each has an explicit check.
+- Changed: only the Owner creates a Manager. A Manager creates Agent and Viewer sign-ins.
+- Changed: departments (Sales, Marketing, HR, Other) are labels on a sign-in, not ranks. Owner's decision,
+  2026-12-07. Only the Owner changes a department.
+- Changed: a stored or signed role of `admin` (older data) is read as `manager`. Nothing in the database is rewritten.
+- Tests: `tests/test_team_permissions.py` (33), and updated expectations in six files (MFA, KMS, vertical CRM,
+  channel partners, usage, payment menu) for the new rights. The partner-payout test no longer pays as a Manager.
+- Docs: `docs/01-PRD.md` sections 11.1 and 11.3; `docs/53` section 26.
 
 - Changed: only the Owner changes a team member's **role** or **department**. Before, an Admin could change a role.
   Checked before any confirmation is asked, on the role route and the access route.

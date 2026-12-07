@@ -94,7 +94,7 @@ def can_move(current: str, target: str, role: str) -> bool:
         return True                      # repairing legacy data
     if STAGE_ORDER[target] >= STAGE_ORDER[current]:
         return True
-    return role in ("owner", "admin")    # backwards is an admin action, audited
+    return role in ("owner", "manager")    # backwards is a manager action, audited
 
 
 def missing_documents(deal: dict, target: str) -> list[str]:

@@ -562,10 +562,15 @@ def test_envelope_endpoint_reports_a_wrapped_root(owner_env):
     assert "a" * 64 not in json.dumps(body)
 
 
-def test_envelope_endpoint_is_owner_and_admin_only(envelope_server):
+def test_envelope_endpoint_is_owner_and_manager_only(envelope_server):
+    """1.42.4: Admin's rights are Manager's, so a manager reads the envelope status. An agent cannot."""
     c = Client(envelope_server)
     c.login("manager@realtorestates.app")
     status, _ = c.call("GET", "/api/v1/security/envelope")
+    assert status == 200
+    a = Client(envelope_server)
+    a.login("agent@realtorestates.app")
+    status, _ = a.call("GET", "/api/v1/security/envelope")
     assert status == 403
 
 
@@ -617,15 +622,15 @@ def test_rewrap_needs_a_confirmation(owner_env):
     assert body["error"]["code"] == "CONFIRM_REQUIRED"
 
 
-def test_rewrap_is_owner_only_not_admin(envelope_server):
+def test_rewrap_is_owner_only_not_manager(envelope_server):
     owner = Client(envelope_server)
     owner.login("owner@realtorestates.app")
     status, body = owner.call("POST", "/api/v1/tenant/users",
-                              {"email": "admin@realtorestates.app", "role": "admin",
-                               "name": "Test Admin", "password": "Admin@12345!"})
+                              {"email": "mgr-rewrap@realtorestates.app", "role": "manager",
+                               "name": "Test Manager", "password": "Manager@12345!"})
     assert status == 200, body
     admin = Client(envelope_server)
-    admin.login("admin@realtorestates.app", "Admin@12345!")
+    admin.login("mgr-rewrap@realtorestates.app", "Manager@12345!")
     status, body = admin.call("POST", "/api/v1/security/envelope/rewrap", {"confirm": "rewrap"})
     assert status == 403, body
     assert "Only an owner" in body["error"]["message"]

@@ -858,7 +858,7 @@ class Store:
                 "active": True,
                 # "asked to enrol", not "has 2FA": the flag the desk shows is
                 # `mfa_enrolled`, which only a verified code can set (docs/27)
-                "mfa_enabled": role in ("owner", "admin"),
+                "mfa_enabled": role in ("owner", "manager"),
                 "mfa_enrolled": False,
                 "created_at": now() - rng.randint(10, 200) * 86400,
                 "last_login": now() - rng.randint(1, 40) * 3600,

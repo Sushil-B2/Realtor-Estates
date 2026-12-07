@@ -360,12 +360,12 @@ class Handler(BaseHTTPRequestHandler):
                 user = next((u for u in STORE.db["users"]
                              if u.get("id") == uid and u.get("tenant_id") == tid), None)
                 active_session = sess.active(STORE, str(claims.get("sid") or ""), tenant_id=tid)
-                current_role = str((user or {}).get("role") or "viewer")
-                claimed_role = str(claims.get("role") or "viewer")
+                current_role = api.perm_mod.normalise_role((user or {}).get("role"))
+                claimed_role = api.perm_mod.normalise_role(claims.get("role"))
                 effective_role = (current_role if api.ROLE_RANK.get(current_role, 0)
                                   < api.ROLE_RANK.get(claimed_role, 0) else claimed_role)
                 privileged = bool(user and user.get("active", True) and active_session
-                                  and effective_role in ("owner", "admin", "manager"))
+                                  and effective_role in ("owner", "manager"))
             except Exception:
                 # Liveness remains available when auth or storage cannot be proved;
                 # detailed health data does not.
@@ -715,8 +715,8 @@ footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-si
         if not user or not user.get("active", True):
             return self._json(401, {"error": {"code": "SESSION_ENDED",
                                               "message": "This session has ended. Sign in again."}})
-        claimed_role = str(claims.get("role") or "viewer")
-        current_role = str(user.get("role") or "viewer")
+        claimed_role = api.perm_mod.normalise_role(claims.get("role"))
+        current_role = api.perm_mod.normalise_role(user.get("role"))
         role = (current_role if api.ROLE_RANK.get(current_role, 0)
                 < api.ROLE_RANK.get(claimed_role, 0) else claimed_role)
         if role == "channel_partner":
@@ -737,7 +737,7 @@ footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-si
         max_events = _qint("max_events", 0, 0, 200)
         timeout_sec = _qint("timeout_ms", 120_000, 100, 120_000) / 1000.0
         heartbeat_sec = _qint("heartbeat_ms", 4_000, 200, 15_000) / 1000.0
-        can_view_audit = role in ("owner", "admin")
+        can_view_audit = role in ("owner", "manager")
 
         # Under HTTP/1.1 (`protocol_version = "HTTP/1.1"`), an unchunked stream
         # with no `Content-Length` is delimited by connection close: keeping the

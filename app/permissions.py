@@ -29,7 +29,15 @@ CAPABILITIES: dict[str, str] = {
     "team.customise": "Change a team member's permissions and department",
 }
 
-ROLES = ("admin", "manager", "agent", "viewer")  # the Owner's ceiling applies to these
+# 1.42.4: Admin is removed from the workspace hierarchy. Its rights are Manager's. A stored "admin" (older
+# data) is read as "manager" by normalise_role(); nothing is rewritten in the database.
+ROLES = ("manager", "agent", "viewer")  # the Owner's ceiling applies to these
+LEGACY_ROLE_MAP = {"admin": "manager"}
+
+
+def normalise_role(role: Any) -> str:
+    r = str(role or "viewer")
+    return LEGACY_ROLE_MAP.get(r, r)
 DEPARTMENTS = ("sales", "marketing", "hr", "other")
 DEPARTMENT_LABELS = {"sales": "Sales", "marketing": "Marketing", "hr": "HR", "other": "Other"}
 
@@ -41,8 +49,6 @@ _NONE = {c: False for c in CAPABILITIES}
 # contacts (as before this version); undo for agents is off until the Owner turns it on (1.42.4).
 ROLE_DEFAULTS: dict[str, dict[str, bool]] = {
     "owner": _ALL,
-    "admin": {**_NONE, "records.edit": True, "records.delete": True, "records.restore": True,
-              "records.undo": True, "team.create": True, "team.customise": True},
     "manager": {**_NONE, "records.edit": True, "records.delete": True, "records.restore": True,
                 "records.undo": True, "team.create": True, "team.customise": True},
     "agent": {**_NONE, "records.edit": True},
@@ -50,11 +56,12 @@ ROLE_DEFAULTS: dict[str, dict[str, bool]] = {
     "channel_partner": dict(_NONE),
 }
 
-RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "admin": 4, "owner": 5}
+RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "owner": 4}
 
 
 def ceiling(tenant: dict[str, Any] | None, role: str) -> dict[str, bool]:
     """What the role may do in this workspace, after the Owner's table is applied."""
+    role = normalise_role(role)
     if role == "owner":
         return dict(_ALL)
     out = {c: bool(ROLE_DEFAULTS.get(role, _NONE).get(c, False)) for c in CAPABILITIES}
@@ -66,7 +73,7 @@ def ceiling(tenant: dict[str, Any] | None, role: str) -> dict[str, bool]:
 
 def effective(tenant: dict[str, Any] | None, user: dict[str, Any] | None) -> dict[str, bool]:
     """The final answer for one person. The member's own setting can only narrow the ceiling."""
-    role = str((user or {}).get("role") or "viewer")
+    role = normalise_role((user or {}).get("role"))
     if role == "owner":
         return dict(_ALL)
     own = (user or {}).get("permissions") or {}
@@ -89,7 +96,7 @@ def clean_table(rows: Any) -> tuple[dict[str, dict[str, bool]], list[str]]:
     out: dict[str, dict[str, bool]] = {}
     for role, caps in rows.items():
         if role not in ROLES:
-            problems.append(f"'{role}' is not a role you can set. Choose admin, manager, agent or viewer.")
+            problems.append(f"'{role}' is not a role you can set. Choose manager, agent or viewer.")
             continue
         if not isinstance(caps, dict):
             problems.append(f"The {role} permissions must be on or off for each item.")
@@ -126,8 +133,8 @@ def clean_member(rows: Any) -> tuple[dict[str, bool], list[str]]:
 def may_customise(tenant: dict[str, Any] | None, actor: dict[str, Any], target: dict[str, Any],
                   wants: dict[str, bool]) -> str | None:
     """Why `actor` may not give `target` these settings, in plain words, or None when it may."""
-    actor_role = str(actor.get("role") or "viewer")
-    target_role = str(target.get("role") or "viewer")
+    actor_role = normalise_role(actor.get("role"))
+    target_role = normalise_role(target.get("role"))
     if actor_role == "owner":
         return None
     if not allowed(tenant, actor, "team.customise"):

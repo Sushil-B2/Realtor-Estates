@@ -443,12 +443,12 @@ def test_five_bad_codes_lock_the_factor_even_with_the_right_password(enrolled):
 
 
 def test_only_an_owner_may_reset_someone_elses_factor(owner):
-    """`mfa_reset` is a break-glass key: an admin who runs the user directory still
-    may not use it, and a manager cannot even reach the route."""
+    """`mfa_reset` is a break-glass key: a manager who runs the user directory still
+    may not use it (Owner only), and a team member cannot even reach the route."""
     stamp = int(time.time())
     email = f"mfa-admin-{stamp}@example.invalid"
     created = owner.call("POST", "/api/v1/tenant/users",
-                         {"email": email, "role": "admin", "password": "Demo@12345!"})
+                         {"email": email, "role": "manager", "password": "Demo@12345!"})
     assert created[0] == 200, created
     admin = Session()
     admin.login(email)
@@ -460,11 +460,13 @@ def test_only_an_owner_may_reset_someone_elses_factor(owner):
     status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{target}", {"mfa_reset": True},
                                  headers=step_up_headers(admin, "mfa_reset", target))
     assert status == 403 and "owner" in body["error"]["message"].lower()
-    # a manager cannot reach the directory at all
+    # 1.42.4: a Manager has the Admin rights, so it runs the directory too, but the reset is still the Owner's
     manager = Session()
     manager.login("manager@realtorestates.app")
-    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{target}", {"mfa_reset": True})
-    assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert manager.call("GET", "/api/v1/tenant/users")[0] == 200
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{target}", {"mfa_reset": True},
+                                   headers=step_up_headers(manager, "mfa_reset", target))
+    assert status == 403 and "owner" in body["error"]["message"].lower()
 
 
 def test_a_workspace_can_demand_a_factor_before_dangerous_actions(owner, viewer):

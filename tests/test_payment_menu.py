@@ -188,7 +188,7 @@ def test_the_payment_menu_needs_a_connected_provider(child):
 def test_only_the_owner_sets_up_payment_gateways(child):
     """Decision (2026-12-07): only the workspace Owner connects a payment gateway, for every provider."""
     tid, s = child
-    for role, email in (("admin", "gw.admin@team.example"), ("manager", "gw.mgr@team.example")):
+    for role, email in (("manager", "gw.mgr@team.example"), ("agent", "gw.agent@team.example")):
         status, body, _ = s.call("POST", "/api/v1/tenant/users",
                                  {"email": email, "role": role, "name": role.title(), "password": CHILD_PW})
         assert status == 200, body

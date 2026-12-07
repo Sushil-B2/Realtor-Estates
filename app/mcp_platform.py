@@ -264,7 +264,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "contacts.erase_dpdp",
         "profiles": ("full",),
         "oauth_scope": "crm:write",
-        "min_role": "admin",
+        "min_role": "manager",
         "risk": "critical",
         "requires_confirmation": True,
         "description": "Execute irreversible DPDP §8(5) contact PII erasure (requires owner/admin confirmation).",
@@ -314,7 +314,7 @@ MCP_PROMPTS: list[dict[str, Any]] = [
     },
 ]
 
-ROLE_RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "admin": 4, "owner": 5}
+ROLE_RANK = {"channel_partner": 0, "viewer": 1, "agent": 2, "manager": 3, "owner": 4}  # 1.42.4: no admin
 
 
 def _now() -> int:
@@ -347,7 +347,7 @@ def visible_tools(
     oauth_scopes: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     prof = profile if profile in MCP_PROFILES else "curated"
-    rank = ROLE_RANK.get(role, 0)
+    rank = ROLE_RANK.get({"admin": "manager"}.get(role, role), 0)  # a stored admin reads as manager
     out: list[dict[str, Any]] = []
     for t in MCP_TOOLS:
         if prof not in t["profiles"]:

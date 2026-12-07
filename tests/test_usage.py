@@ -243,8 +243,8 @@ def test_an_adjustment_needs_an_owner_a_reason_and_a_real_meter(owner):
     manager.login("manager@realtorestates.app")
     assert manager.call("POST", "/api/v1/usage/adjust",
                         {"meter": "storage_mb", "qty": 1, "reason": "nope"})[0] == 403
-    # a manager may not even read the ledger: it is the audit side of a bill
-    assert manager.call("GET", "/api/v1/usage/ledger")[0] == 403
+    # 1.42.4: the ledger is Admin's read, and Admin's rights are Manager's now; the adjustment is still the Owner's
+    assert manager.call("GET", "/api/v1/usage/ledger")[0] == 200
     # ... but the dashboard is not a secret
     assert manager.call("GET", "/api/v1/usage")[0] == 200
     assert owner.call("POST", "/api/v1/usage/adjust",

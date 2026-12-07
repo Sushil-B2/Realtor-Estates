@@ -998,7 +998,7 @@ RE.views.owner = async () => {
           <thead><tr><th>Person</th><th>Role</th><th>Two-step sign-in</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>${users.users.map((u) => `<tr><td><div class="cell-strong">${esc(u.name)}</div><div class="cell-sub">${esc(u.email)}</div></td>
             <td>${u.role === 'channel_partner' ? `<span class="chip grey" title="Partner accounts use the partner portal. Manage them under Marketing → Partners.">Channel partner</span>` : `<select class="input" style="min-width:130px;padding:6px 8px;font-size:13px" data-act="change-role" data-id="${esc(u.id)}" aria-label="Role for ${esc(u.name)}">
-              ${['owner', 'admin', 'manager', 'agent', 'viewer'].map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_WORDS[r]}</option>`).join('')}
+              ${['owner', 'manager', 'agent', 'viewer'].map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_WORDS[r]}</option>`).join('')}
             </select>`}</td>
             <td>${u.mfa_enabled ? '<span class="chip green xs">on</span>' : '<span class="chip amber xs">off</span>'}</td>
             <td class="small muted">${timeAgo(u.last_login)}</td>
@@ -1092,7 +1092,6 @@ RE.actions['invite-user'] = () => {
       <div class="field"><label>Role</label><select class="input" name="role">
         <option value="agent">agent — works leads, no PII export</option>
         <option value="manager">manager — full PII, approves skills</option>
-        <option value="admin">admin — manages users and settings</option>
         <option value="viewer">viewer — read-only, masked PII</option></select></div>
       <div class="field"><label>Temporary password</label><input class="input" name="password" minlength="10" placeholder="Leave blank to auto-generate"></div>
     </form>`,
@@ -1501,7 +1500,7 @@ RE.views.settings = async () => {
   ]);
   const perms = me.user.permissions || {};
   const role = me.user.role;
-  const isAdmin = role === 'owner' || role === 'admin';
+  const isAdmin = role === 'owner' || role === 'manager';
   const PERM_WORDS = {
     'pii:read': 'See full phone numbers and emails',
     write: 'Add and change records',
