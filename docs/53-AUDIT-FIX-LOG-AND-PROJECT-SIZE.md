@@ -785,10 +785,13 @@ Decisions of 2026-12-07 (Owner's answers):
   session check, and the MCP rank). No database rewrite. Not checked against the live Neon data.
 
 What moved from Admin to Manager (from the code diff):
-- Capabilities: `manage_tenant` (workspace settings and the usage ledger read), `manage_users` (team directory),
-  `run_redline`, `decide_learning`, `approve_cp`, and the security envelope status.
-- Routes (`min_role` admin to manager): hardening status and self-test, workflow DAG, e-mail deliverability
-  check, observability traces and OTLP.
+- Capabilities: `manage_tenant` (workspace settings and the usage ledger read; the security envelope status
+  follows it), `manage_users` (team directory), and `run_redline`. Checked against the diff from `1bb73de`.
+  `decide_learning` and `approve_cp` were already Manager-level and did not change.
+- Routes (`min_role` admin to manager, six in all): hardening status (GET) and self-test (POST), workflow DAG,
+  e-mail deliverability check, observability traces (GET) and OTLP (GET).
+- Routes (`min_role` admin to owner): OAuth apps (GET and POST), SSO config (GET), and white-label settings (GET).
+  The POST routes for SSO config, white-label and verify-DNS were already Owner-only.
 
 Kept Owner-only (explicit owner checks, or `min_role="owner"`):
 - Role changes, ownership grants, kill switch, key re-wrap, usage adjustment, payment gateway set-up, MFA reset
@@ -798,8 +801,8 @@ Kept Owner-only (explicit owner checks, or `min_role="owner"`):
 - Enterprise SSO config (read and write), OAuth apps (read and write), white-label settings (read). Owner's
   answer on 2026-12-07 moved these back from Manager.
 
-Left with Manager, for the Owner to check: partner claim approval (`approve_cp`), and the four route groups
-listed above (hardening, workflow DAG, deliverability, observability).
+Left with Manager, for the Owner to check: partner claim approval (`approve_cp`, unchanged from before 1.42.4),
+and the four route groups listed above (hardening, workflow DAG, deliverability, observability).
 
 Owner's decision on partner payouts (2026-12-07, later in the day): `pay_partner` is the Owner's alone. The
 mark-paid button is hidden for non-owners, and the API refuses them.
@@ -813,7 +816,17 @@ provider after deploy. See `reviews/step2-readback-2026-12-07.md`.
 
 Undo history (step 3 review L3): a live test shows `_history` is absent from the contact view and the DSR export.
 
-Tests: `tests/test_team_permissions.py` (35), including the SSO, OAuth and white-label refusal for a Manager and a
-source check of the team screen. Full suite: 895 passed, 12 skipped, 3 known pre-existing failures.
+Billing route and webhook (step 2): `tests/test_billing_route.py` (17) calls `POST …/billing` in-process, because the
+live server cannot take monkeypatches. The Razorpay subscription webhook records activation, pending, paused and
+resumed as status events (`RAZORPAY_STATUS_EVENTS`); status events grant no access. A plan below one whole unit
+of its currency is refused on save (Razorpay minimum).
+
+Team screen: opening the role or department list no longer saves (both handlers act on change only).
+
+Test fix: `test_a_token_without_a_session_is_refused` signs its legacy token at a far-future epoch. It failed after
+an MFA reset in an earlier test, because epochs are per process and the test process could not see the server's.
+
+Tests: `tests/test_team_permissions.py` (36), including the SSO, OAuth and white-label refusal for a Manager (GET
+and POST) and a source check of the team screen. Full suite: 895 passed, 12 skipped, 3 known pre-existing failures.
 Six other files changed expectations for the new rights (MFA, KMS, vertical CRM, payment menu, channel
 partners, usage). The partner-payout test asserts that a Manager is refused. No payment is made in that test.

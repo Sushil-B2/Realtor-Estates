@@ -456,6 +456,20 @@ def test_sso_oauth_and_white_label_are_the_owners_only_for_a_manager(workspace):
     assert owner_s.call("GET", "/api/v1/agency/whitelabel")[0] == 200
 
 
+def test_a_manager_cannot_change_sso_oauth_or_white_label_settings(workspace):
+    """1.42.4: the write routes are Owner-only too. The Manager is refused by the role gate, before any body check."""
+    _tid, _name, owner_s = workspace
+    email = f"mgr-write-{int(__import__('time').time())}@example.invalid"
+    status, _ = _new_member(owner_s, email, "manager")
+    assert status == 200
+    manager = Session()
+    manager.login(email, PW)
+    for path in ("/api/v1/sso/config", "/api/v1/oauth/apps", "/api/v1/agency/whitelabel",
+                 "/api/v1/agency/whitelabel/verify-dns"):
+        status, body, _ = manager.call("POST", path, {})
+        assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE", (path, body)
+
+
 def test_the_team_screen_has_department_permissions_and_the_permission_table():
     """1.42.4: the owner page offers department, per-person narrowing and the table, and never offers Admin.
     The server enforces every rule; these checks keep the screen wired to the routes that exist."""
@@ -467,6 +481,12 @@ def test_the_team_screen_has_department_permissions_and_the_permission_table():
                    "'/api/v1/tenant/permissions', { method: 'PUT'", 'data-act="save-perm-table"'):
         assert needle in plat, needle
     assert 'value="admin"' not in plat and "option value=\"admin\"" not in plat
+    # A select with data-act also gets the click dispatch, which passes an event. Only the change listener
+    # may save: the department and role handlers return early on a click, so opening the list sends nothing.
+    for handler in ("RE.actions['change-department'] = async (el, e) => {", "RE.actions['change-role'] = async (el, e) => {"):
+        assert handler in plat, handler
+        body = plat[plat.index(handler):plat.index(handler) + 120]
+        assert "if (e) return;" in body, handler
     work = (root / "views-workspaces.js").read_text(encoding="utf-8")
     assert "const pay = role === 'owner';" in work   # partner payouts are the Owner's alone
 

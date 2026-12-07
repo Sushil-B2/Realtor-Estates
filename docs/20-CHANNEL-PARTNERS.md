@@ -76,8 +76,8 @@ one-way: a second call is `ALREADY_DECIDED`.
 
 ## 5. Payouts
 
-`POST /api/v1/cp/payouts/{deal_id}/pay {reference}` — owner/admin only
-(`pay_partner`), refused for agents, managers and partners. It requires:
+`POST /api/v1/cp/payouts/{deal_id}/pay {reference}` — Owner only
+(`pay_partner`, 1.42.4), refused for managers, agents and partners. It requires:
 
 * the deal is `won` (`DEAL_NOT_CLOSED` otherwise),
 * the deal's commission ledger names a channel partner (`NO_PARTNER_CREDIT`),

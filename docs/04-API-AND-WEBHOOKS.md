@@ -151,7 +151,7 @@ unless marked public.
 | `GET` | `/cp/inventory`, `/cp/inventory/{id}` | What a partner may sell: free stock only, seller and buyers stripped, no invented commission rate (docs/20 §6b) |
 | `POST` | `/cp/register` | Claims a buyer; 90-day protection default (1–365) |
 | `GET`/`POST`/`PATCH` | `/cp/partners`, `/cp/registrations`, `/cp/registrations/{id}/decide` | Approval binds the firm to pay — manager minimum |
-| `GET`/`POST` | `/cp/payouts`, `/cp/payouts/{deal_id}/pay` | Owner/admin only; amount is the partner % of **gross commission**, never of deal value |
+| `GET`/`POST` | `/cp/payouts`, `/cp/payouts/{deal_id}/pay` | Owner only (1.42.4); amount is the partner % of **gross commission**, never of deal value |
 
 **Unit inventory (docs/21)**
 

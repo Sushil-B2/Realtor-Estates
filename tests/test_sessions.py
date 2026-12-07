@@ -253,12 +253,19 @@ def test_the_logout_response_clears_both_cookies():
 def test_a_token_without_a_session_is_refused():
     """Tokens minted before sessions existed have no `sid`: there is no row to
     revoke, and "which session is this?" has no answer, so they do not work."""
+    import base64
     me = Session()
     me.login(OWNER)
     who = me.call("GET", "/api/v1/auth/me")[1]
-    # a real user and tenant, signed with the real key — only `sid` is missing
-    legacy = sec.issue_token({"sub": who["user"]["email"], "uid": who["user"]["id"],
-                              "tid": who["tenant"]["id"], "role": who["user"]["role"]})
+    # a real user and tenant, signed with the real key — only `sid` is missing. The epoch is set by hand:
+    # epochs live in each process's memory, so this test process cannot know the server's epoch for the
+    # owner (another test may have bumped it with an MFA reset). A far-future epoch means only `sid` is
+    # under test, whatever ran before.
+    claims = {"sub": who["user"]["email"], "uid": who["user"]["id"], "tid": who["tenant"]["id"],
+              "role": who["user"]["role"], "iat": int(time.time()), "exp": int(time.time()) + 600,
+              "jti": "legacy-no-sid", "ep": 10 ** 9}
+    raw = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode()).decode().rstrip("=")
+    legacy = f"{raw}.{sec.sign('session', raw.encode())}"
     status, body, _ = Session().call("GET", "/api/v1/auth/me",
                                      headers={"Authorization": "Bearer " + legacy}, csrf=False)
     assert status == 401 and body["error"]["code"] == "SESSION_REQUIRED"

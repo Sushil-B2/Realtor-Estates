@@ -1139,7 +1139,10 @@ function permissionTableCard(p) {
   </div>`;
 }
 
-RE.actions['change-department'] = async (el) => {
+// A <select> with data-act also gets the global click dispatch (which passes an event). Only the change
+// listener above may save, so a click that merely opens the list sends nothing.
+RE.actions['change-department'] = async (el, e) => {
+  if (e) return;
   try {
     await api('/api/v1/tenant/users/' + el.dataset.id + '/access', { method: 'PATCH', body: { department: el.value } });
     toast('Department updated', 'ok');
@@ -1186,7 +1189,8 @@ RE.actions['save-perm-table'] = async () => {
   route({ force: true });
 };
 
-RE.actions['change-role'] = async (el) => {
+RE.actions['change-role'] = async (el, e) => {
+  if (e) return;   // a click on the select only opens it; the change listener saves
   try {
     await api('/api/v1/tenant/users/' + el.dataset.id, { method: 'PATCH', body: { role: el.value } });
     toast('Role changed. They need to sign in again.', 'ok');

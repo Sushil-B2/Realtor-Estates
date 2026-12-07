@@ -4,14 +4,17 @@
 
 - Changed: the workspace hierarchy is Owner > Manager > Agent > Viewer. **Admin is removed.** Manager now holds
   the rights Admin had. From the code diff, these moved from Admin to Manager:
-  - Capabilities: workspace settings (`manage_tenant`), the team directory (`manage_users`), run redline
-    (`run_redline`), decide learning, approve partner claims (`approve_cp`), read the usage ledger, and the
-    security envelope status.
+  - Capabilities: workspace settings and the usage ledger read (`manage_tenant`), the team directory
+    (`manage_users`), and run redline (`run_redline`). The security envelope status follows `manage_tenant`.
+    Decide learning (`decide_learning`) and partner claim approval (`approve_cp`) were already Manager-level
+    before 1.42.4 and did not change.
   - Routes (`min_role` admin to manager): hardening status and self-test, workflow DAG, e-mail deliverability
     check, observability traces and OTLP.
+  - Routes (`min_role` admin to owner): OAuth apps (GET and POST), SSO config (GET; its POST was already
+    Owner-only), and white-label settings (GET; its POST was already Owner-only).
 - Still Owner-only: role changes (1.42.4 H1), ownership grants, kill switch, key re-wrap, usage adjustment,
   payment gateway set-up, MFA reset on another account, partner payouts (`pay_partner`), enterprise SSO config
-  (read and write), OAuth apps (read and write), and white-label settings (read). Owner's decision, 2026-12-07.
+  (read and write), OAuth apps (read and write), and white-label settings (read and write). Owner's decision, 2026-12-07.
   Each has an explicit check.
 - Changed: only the Owner creates a Manager. A Manager creates Agent and Viewer sign-ins.
 - Changed: departments (Sales, Marketing, HR, Other) are labels on a sign-in, not ranks. Owner's decision,
@@ -23,9 +26,21 @@
   All of it calls the existing routes; the server still decides.
 - Changed: provider plan keys from the 1.42.1 form (`razorpay`, no price) are dropped on save, not carried forward.
   No behaviour change: they were never read. Effect: one new provider plan per plan and provider after deploy.
-- Tests: `tests/test_team_permissions.py` (35), and updated expectations in six files (MFA, KMS, vertical CRM,
+- Tests: `tests/test_team_permissions.py` (36), and updated expectations in six files (MFA, KMS, vertical CRM,
   channel partners, usage, payment menu) for the new rights. The partner-payout test no longer pays as a Manager.
 - Docs: `docs/01-PRD.md` sections 11.1 and 11.3; `docs/53` section 26.
+- Added: the Razorpay subscription webhook records activation, pending, paused and resumed as status events
+  (`RAZORPAY_STATUS_EVENTS`, checked against Razorpay's list 2026-12-07). A status event never grants access; only
+  a paid renewal moves the paid-until date.
+- Added: a plan below one whole unit of its currency (₹1 for INR) is refused when saved. Razorpay refuses it.
+- Fixed: on the team screen, a click that only opens the role or department list no longer saves. The click
+  dispatch passed through to the change handler; both handlers now save only on change.
+- Fixed: `tests/test_sessions.py::test_a_token_without_a_session_is_refused` depended on order. Epochs live in
+  each process's memory, and an MFA reset in an earlier test bumped the owner's epoch, so the test's own token
+  was refused for the epoch before the `sid` check ran. The test now signs its legacy token at a far-future epoch.
+- Tests: `tests/test_billing_route.py` (17): the in-process `POST …/billing` route (refusals, plan reuse, discount
+  and the signed Razorpay subscription webhook, including a duplicate and a wrong amount). It runs in-process
+  because the live server cannot take monkeypatches.
 
 - Changed: only the Owner changes a team member's **role** or **department**. Before, an Admin could change a role.
   Checked before any confirmation is asked, on the role route and the access route.
