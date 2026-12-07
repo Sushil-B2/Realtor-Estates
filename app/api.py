@@ -46,6 +46,7 @@ from . import totp as totpmod
 from . import sessions as sess
 from . import stepup
 from . import payment_gateways as pg_mod
+from . import platform_admin as pa_mod
 from .stepup import SPENT
 from . import audit_retention as aud_ret
 from . import meters as ut
@@ -1319,6 +1320,7 @@ def me_home_layout_save(ctx: Ctx) -> dict:
 def auth_me(ctx: Ctx) -> dict:
     t = ctx.tenant
     return {
+        "super_admin": pa_mod.is_super_admin(ctx.store, ctx.user),
         "user": {
             "id": ctx.user["id"],
             "name": ctx.user["name"],
@@ -9111,11 +9113,13 @@ def agency_whitelabel_verify_dns(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/agency/subaccounts", min_role="owner")
 def agency_subaccounts_list(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     return {"ok": True, "subaccounts": ags_mod.list_subaccounts(ctx.store, ctx.tid)}
 
 
 @route("POST", r"/api/v1/agency/subaccounts", min_role="owner")
 def agency_subaccounts_create(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     out = _ags_call(ags_mod.provision_subaccount, ctx.store, ctx.tid, ctx.user["id"], ctx.body or {})
     ctx.store.audit(ctx.tid, ctx.user["name"], "agency.subaccount.create", out["subaccount"]["tenant_id"])
     return {"ok": True, **out}
@@ -9123,6 +9127,7 @@ def agency_subaccounts_create(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/agency/snapshots/apply", min_role="owner")
 def agency_snapshot_apply(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     out = _ags_call(ags_mod.apply_snapshot_to_subaccount, ctx.store, ctx.tid, ctx.body or {})
     ctx.store.audit(ctx.tid, ctx.user["name"], "agency.snapshot.apply", out["subaccount_tenant_id"])
     return out
@@ -9130,11 +9135,20 @@ def agency_snapshot_apply(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/agency/rebilling", min_role="owner")
 def agency_rebilling_get(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     return {"ok": True, **ags_mod.compute_agency_rebilling(ctx.store, ctx.tid)}
 
 
+def _require_super_admin(ctx: Ctx) -> None:
+    """Workspaces are sold, suspended, restored and billed by the Super Admin only (1.42.0, docs/01 section 11).
+    A workspace owner keeps full control of its own workspace, but not of the workspace list."""
+    if not pa_mod.is_super_admin(ctx.store, ctx.user):
+        raise ApiError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can manage workspaces.")
+
+
 def _own_subaccount(ctx: Ctx) -> dict:
-    """The sub-account named in the path, if it belongs to this business. Otherwise 404."""
+    """The workspace named in the path, if the Super Admin sold it. Otherwise 404."""
+    _require_super_admin(ctx)
     tid = ctx.params["tid"]
     child = next((t for t in ctx.store.db["tenants"]
                   if t["id"] == tid and t.get("parent_agency_tenant_id") == ctx.tid), None)
@@ -9340,6 +9354,7 @@ def _money_or_400(amount, currency: str) -> int:
 
 @route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/payment-requests", min_role="owner")
 def agency_payment_request_create(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     """Send a payment page to a sub-account for N months. The provider's webhook records the payment."""
     child = _own_subaccount(ctx)
     try:
@@ -9375,6 +9390,7 @@ def agency_payment_request_create(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/payment-requests", min_role="owner")
 def payment_requests_list(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     rows = sorted(ctx.store.all("payment_requests", ctx.tid), key=lambda r: r.get("created_at") or 0, reverse=True)
     return {"requests": [{k: v for k, v in r.items() if k != "checkout_url" or r.get("status") == "pending"}
                          for r in rows[:50]]}
@@ -9382,6 +9398,7 @@ def payment_requests_list(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/payment-requests/(?P<rid>[\w]+)/cancel", min_role="owner")
 def payment_request_cancel(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
     req = ctx.store.get("payment_requests", ctx.tid, ctx.params["rid"])
     if req is None:
         raise ApiError(404, "NOT_FOUND", "Payment request not found.")

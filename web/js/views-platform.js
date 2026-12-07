@@ -963,10 +963,12 @@ RE.views.owner = async () => {
   if (me.user.role !== 'owner') {
     return { title: 'Owner controls', crumb: 'restricted', html: `<div class="card card-pad"><h2>Owner access required</h2><p class="muted small">Only the owner can open this page.</p></div>` };
   }
+  // 1.42.0: only the Super Admin sells, suspends and bills workspaces (docs/01 section 11).
+  const isSuper = !!me.super_admin;
   const [tenant, users, audit, subs, gw, prs] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
-    api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] })),
+    isSuper ? api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] })) : Promise.resolve({ subaccounts: [] }),
     api('/api/v1/payment-gateway').catch(() => null),
-    api('/api/v1/payment-requests').catch(() => ({ requests: [] }))]);
+    isSuper ? api('/api/v1/payment-requests').catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] })]);
   const subList = (subs && subs.subaccounts) || [];
   const flags = tenant.features || {};
   return {
@@ -984,7 +986,7 @@ RE.views.owner = async () => {
     ${tenant.kill_switch ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
-    ${subaccountsCard(subList)}
+    ${isSuper ? subaccountsCard(subList) : ''}
 
     ${gw ? paymentSetupCard(gw, prs && prs.requests) : ''}
 
@@ -1163,8 +1165,8 @@ function subaccountsCard(subs) {
       </div></li>`;
   }).join('');
   return `<section class="card card-pad" style="margin-bottom:14px" aria-labelledby="sub-h">
-    <h2 id="sub-h" style="margin:0 0 6px">Sub-accounts you provide the CRM to</h2>
-    <p class="small muted" style="margin:0 0 10px">Each one pays you. If a payment is more than 7 days late, its team is locked out until you record a payment. You can also suspend one at any time.</p>
+    <h2 id="sub-h" style="margin:0 0 6px">Workspaces you sell the CRM to</h2>
+    <p class="small muted" style="margin:0 0 10px">Only the Super Admin can suspend, restore or bill a workspace. Each workspace pays you. If its payment is more than 7 days late, the whole workspace is locked until a payment is recorded. Each workspace's owner runs its own team.</p>
     ${subs.length ? `<ul class="plain-list" style="margin:0">${rows}</ul>` : '<p class="small muted">No sub-accounts yet.</p>'}
   </section>`;
 }

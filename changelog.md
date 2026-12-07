@@ -1,3 +1,13 @@
+## 1.42.0 — 2026-11-17 (Super Admin above every workspace)
+
+- New: one Super Admin account, recorded on the root tenant and set only by `platform_admin.bootstrap()`.
+- Changed: selling, listing, suspending, restoring, billing and snapshotting workspaces is the Super Admin's
+  alone. A workspace owner keeps full control of its own workspace and team, but not the workspace list.
+- Changed: a workspace suspended by the provider says to contact the provider, not its owner.
+- Changed: Owner controls shows the workspace list to the Super Admin only.
+- Tests: `tests/test_platform_super_admin.py` (10).
+- Docs: `docs/01-PRD.md` section 11 (impersonation now ticket-based), `docs/53` section 21.
+
 ## 1.41.11 — 2026-12-06 (Payment provider the owner chooses)
 
 - New: **Payment setup** on Owner controls. The owner picks Razorpay, Stripe, PhonePe, or "Another provider"

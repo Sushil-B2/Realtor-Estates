@@ -253,3 +253,107 @@ Requirement IDs are referenced by tests and by `changelog.md`.
 3. Who owns the learned-skill library — tenant-private or shared anonymised pool? *(Recommendation: tenant-private by default, opt-in pooling with differential privacy.)*
 4. Regional expansion order: Maharashtra → Gujarat/Rajasthan plotted belts, or metro apartments first?
 5. Broker/CP channel: read-only portal for channel partners in v1.1?
+
+---
+
+## 11. Addendum: platform hierarchy, billing, BYOK and AI roles (added 2026-11-17)
+
+*Added without changing sections 1 to 10. Sections 1 to 10 still apply, except where this addendum
+states otherwise (the "sub-account" wording in `docs/53` section 19 and the owner suspend rules in
+section 16 are superseded by 11.2 and 11.3 once built).*
+
+### 11.1 Who is who
+
+| Level | Who | What they own |
+|---|---|---|
+| Platform | **Super Admin** (exactly one account) | Sells white-label workspaces. Approves, suspends and restores each workspace. Collects every workspace's subscription. Platform-wide billing profit and loss. |
+| Workspace | A business that bought a workspace | Its own team, leads, contacts, payments to its own customers, and its own keys. |
+| Inside a workspace | **Owner** | Full control of the workspace. Sets up its own payment gateway and keys. Creates, suspends and restores team members. |
+| Inside a workspace | **Admin**, **Manager** | Create sign-in accounts for their team and departments. Edit, delete, revoke, restore and undo leads and contacts, within the limits the Owner sets. |
+| Inside a workspace | **Sales**, **Marketing**, **HR**, other departments | Work in their own areas, within the rules the Owner, Admin or Manager sets. Their exact permission table is drafted in build step 3. |
+
+The Super Admin has no access to a workspace's leads, contacts or team except through the
+impersonation rules in 11.5.
+
+### 11.2 Super Admin: workspaces and billing
+
+- The Super Admin approves, suspends and restores each workspace. A suspension keeps its reason and can be reversed.
+- Each workspace is billed monthly or annually. The Super Admin chooses the plans and the prices.
+- **Default renewal:** recurring billing through the gateway's own subscription or e-mandate feature, set up with the Super Admin's own gateway keys (BYOK).
+- **Fallback:** a manual renewal link, for any case where auto-renewal fails or is uncertain.
+- **Grace:** 7 days after the due date. After that the workspace is suspended automatically, and it is restored automatically when payment clears.
+- **Indian recurring-payment rules (RBI e-mandate framework, effective 21 April 2026):**
+  - Setting up a recurring debit needs one-time approval (AFA).
+  - The customer is told at least 24 hours before each debit.
+  - Debits above ₹15,000 need AFA each time.
+  - The customer can cancel at any time.
+  - Each mandate has a validity period.
+- The Super Admin's billing gateway keys are their own (BYOK). Each workspace pays through that account.
+
+### 11.3 Workspace Owner: gateway and team
+
+- The Owner enters its own payment gateway keys and secrets (BYOK) to collect from its own customers. Providers in the current build: Razorpay, Stripe, PhonePe and "another provider" (see `docs/53` section 20).
+- The Owner suspends and restores its own staff. The Super Admin cannot suspend a team member directly.
+- The Owner, Admin and Manager create sign-in accounts for the team and departments.
+- Lead and contact actions (edit, delete, revoke, restore, undo) follow the table in 11.1. Every action is audit-logged.
+
+### 11.4 BYOK for third-party services
+
+End users enter their own keys and secrets in the app. Everything else is built and wired end to end, so the end user only pastes keys. Each account's keys are encrypted per account and are never shown back in full. Services:
+
+- WhatsApp Business API (messages and reminders, through approved templates and opt-in)
+- Voice AI calling agents, for example Retell.ai, or any other provider the user chooses
+- Email SMTP, and workflow and sequence automations
+- AI models for forecasting, prediction, data analysis and interpretation
+- Sales and marketing AI agents, as described in the reference Google Doc
+
+### 11.5 AI and impersonation rules
+
+- **Super Admin AI** reads only the Super Admin's own account data. This includes subscription collections, dues, and platform-wide billing profit and loss. It never reads a workspace's leads, contacts or team data.
+- **Workspace Owner AI** reads only that workspace's own data, using the Owner's own AI key (BYOK).
+- The platform's default AI model is **JEV AI**, as named by the product owner. The exact endpoint and key details still need to be confirmed.
+- **Impersonation** is a human action, not an AI action. It is used only to resolve a customer's
+  support ticket about an error, bug or other fault, and only the Super Admin can start it. Rules:
+  - A workspace raises a ticket first. No ticket, no session.
+  - The session is tied to that ticket number and ends when the ticket is resolved or closed.
+  - Read-only by default.
+  - A stated reason is required.
+  - The session lasts at most 30 minutes.
+  - A visible banner shows the impersonation.
+  - The workspace Owner is notified.
+  - Any change needs the Owner's approval.
+  - Passwords, keys, tokens and payment data are never shown. The Super Admin can reset or rotate them instead.
+  - Every session is written to an audit log that the Super Admin cannot edit.
+- **AI and workspace data:** the Super Admin's AI never reads workspace data. The only exception is
+  when the Super Admin opens a ticket and works on it manually, to resolve a conflict or bug.
+
+### 11.6 Data protection (DPDP Act 2023)
+
+- The workspace is the data owner (data fiduciary). The Super Admin acts as its processor.
+- A written data agreement is signed with each workspace before go-live.
+- A register of sub-processors is kept, and a workspace can object to a new one.
+- Breaches are reported within the statutory deadline (72 hours per the DPDP Rules, as summarised by the reviewed sources).
+- On termination, data is deleted or returned, and the deletion is certified in writing.
+- The data-owner duties take effect on the date set by the Act and its Rules. One reviewed source gives 13 May 2027. This needs confirmation by counsel (`docs/07-COMPLIANCE.md`).
+
+### 11.7 Non-functional rules
+
+- No existing feature is broken or rewritten. Existing sub-account data is migrated to the workspace model, with a backup and tests first.
+- No Production deployment and no merge to `main` without explicit approval.
+- Each new Preview build needs its own approval.
+- Keys are never displayed in full. Keys and secrets never appear in logs.
+
+### 11.8 Build order
+
+1. Super Admin role; workspace list; approve, suspend and restore; Owner suspends its own staff.
+2. Billing: plans (monthly or annual), gateway subscriptions, manual fallback, 7-day grace, automatic suspension.
+3. Team roles and the permission table, including lead and contact undo and restore.
+4. Super Admin tools: impersonation, AI keys (JEV AI for the Super Admin), reminders.
+5. Dashboard, then Messages, then Marketing.
+
+### 11.9 Open items
+
+- Confirm the exact JEV AI endpoint and key format.
+- Confirm WhatsApp template approval and opt-in flow.
+- Confirm the Sales and department permission rules (build step 3).
+- Confirm the DPDP effective date with counsel.

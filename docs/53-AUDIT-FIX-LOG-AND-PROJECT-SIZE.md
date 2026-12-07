@@ -651,3 +651,39 @@ copy the webhook address, save. Each sub-account has **Send payment page**, whic
 in plain words, amounts, each provider's request and signature rule, the owner-only and step-up gates,
 the full path (one verified payment applies once; duplicate ignored; bad signature refused; amount
 mismatch held; cancel rules).
+
+## 21. Super Admin and workspaces (version 1.42.0) — build step 1 of the 2026-11-17 plan
+
+**Decided by the owner (docs/01-PRD.md section 11):**
+- One Super Admin account sits above every workspace. It sells workspaces, approves, suspends and
+  restores each one, and collects each one's subscription.
+- A workspace owner has full control of its own workspace and of its own team. It cannot see or
+  change the workspace list.
+- The Super Admin never reads a workspace's leads, contacts or team. It works with control fields only.
+
+**Built (`app/platform_admin.py`, `app/api.py`, `web/js/views-platform.js`):**
+- The Super Admin is recorded as `super_admin_user_id` on the root tenant. Only `platform_admin.bootstrap()`
+  writes it, and it refuses if a Super Admin already exists or if the user is not the root tenant's owner.
+  No API route can set it: the tenant PATCH route accepts only a whitelist of settings.
+- Sign-in identity (`GET /api/v1/auth/me`) returns `super_admin: true|false`.
+- Workspace routes need the Super Admin, not any owner: list, sell (create), suspend, unsuspend,
+  payments, payment requests (create, list, cancel), rebilling, and snapshot apply. A non-Super-Admin
+  gets 403 `SUPER_ADMIN_REQUIRED`. Before this version, any owner could sell sub-accounts.
+- Owner controls shows the **Workspaces you sell the CRM to** card to the Super Admin only. Other owners
+  keep their own payment setup.
+- The demo's root owner (`owner@realtorestates.app`) is seeded as the Super Admin so the demo shows the model.
+  A real install sets it once with `bootstrap()`.
+- A workspace suspended by the provider now says "Contact your provider to turn it back on." The
+  workspace owner can no longer be told to turn it back on.
+
+**Kept as built:** the owner's own payment gateway (`docs/53` section 20), the lead delete and restore
+flow, the Today layout, and the own-business suspend removal from 1.41.10. The own-business removal still
+holds: a workspace owner must not suspend its own business. The Super Admin suspends the workspace from the
+workspace list, so no own-business route is needed.
+
+**Not yet built (later steps):** team permission table (step 3), the Super Admin's billing gateway
+subscriptions and grace automation (step 2), impersonation tickets (step 4), JEV AI and BYOK connections (step 4).
+
+**Tests:** `tests/test_platform_super_admin.py` (10): bootstrap rules, the Super Admin check, the 403 for
+other owners, the list showing control fields only, a workspace owner's own access, and settings that cannot
+forge the Super Admin flag.

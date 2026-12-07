@@ -871,6 +871,9 @@ class Store:
         u_view = user(t1, "Sana Sheikh", "viewer@realtorestates.app", "viewer", "Demo@12345!")
         u_other = user(t2, "Vikram Rao", "owner@metrorealty.app", "owner", "Metro@12345!")
         self.db["users"] = [u_owner, u_mgr, u_agent, u_view, u_other]
+        # 1.42.0: the demo root workspace's owner is the platform Super Admin, so the demo shows the
+        # whole model. A real install sets this once with app/platform_admin.bootstrap().
+        next(t for t in self.db["tenants"] if t["id"] == t1)["super_admin_user_id"] = u_owner["id"]
 
         # ---- inventory ----
         props = []

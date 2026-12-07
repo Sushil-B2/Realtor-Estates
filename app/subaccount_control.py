@@ -55,7 +55,7 @@ def block_message(reason: str) -> str:
     if reason == "BILLING_OVERDUE":
         return ("This account is locked because a payment is more than 7 days late. "
                 "Ask your provider to record the payment.")
-    return "This business is suspended. Ask the owner to turn it back on."
+    return "This workspace is suspended by your provider. Contact your provider to turn it back on."
 
 
 def extend_paid_until(t: dict[str, Any], months: int, at: int) -> int:
