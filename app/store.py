@@ -39,6 +39,7 @@ STORE_FILE = os.path.join(DATA_DIR, "store.json")
 COLLECTIONS = [
     "tenants",
     "users",
+    "payment_requests",
     "contacts",
     "contacts_archive",
     "deals",

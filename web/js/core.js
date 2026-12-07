@@ -1020,6 +1020,7 @@ const STEPUP_LABELS = {
   suspend_business: 'Suspend or turn back on the whole business',
   subaccount_suspend: 'Suspend a sub-account',
   subaccount_unsuspend: 'Turn a sub-account back on',
+  payment_gateway: 'Change or remove how this business takes payments',
 };
 
 function promptStepUp(err) {

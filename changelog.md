@@ -1,3 +1,15 @@
+## 1.41.11 — 2026-12-06 (Payment provider the owner chooses)
+
+- New: **Payment setup** on Owner controls. The owner picks Razorpay, Stripe, PhonePe, or "Another provider"
+  (any payment link with a signed notice). Keys are entered in the app, stored in a locked form, and never shown again.
+- New: **Send payment page** per sub-account (months, amount, currency). A verified payment adds the months
+  by itself. An amount that does not match is held for review.
+- New: each provider's notice is checked with its own signature rule. A bad signature changes nothing.
+- Kept: the platform Razorpay path (`/api/v1/payments/order`, `/api/v1/webhooks/payments`).
+- Deferred: PayU and PayPal (need a form-post return route first). Paycash and others: not yet scoped.
+- Tests: `tests/test_payment_gateways.py` (29). `tests/test_stepup.py` now expects 14 gated actions.
+- Docs: `docs/53` §20, `docs/55` Journey 7d, README and counts (326 routes, 821 collected cases, 35 collections).
+
 ## 1.41.10 — 2026-12-06 (Owner's own business can no longer be suspended)
 
 - Removed: `POST /api/v1/tenant/suspend`. Suspension applies to sub-accounts only, as the owner decided.

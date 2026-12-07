@@ -1,6 +1,6 @@
 # 03 — Data Model
 
-34 collections. Every record carries `id` (`<prefix>_<10 hex>`) and, except `tenants`, a `tenant_id`.
+35 collections. Every record carries `id` (`<prefix>_<10 hex>`) and, except `tenants`, a `tenant_id`.
 Counts in this document are checked against the code by `python3 scripts/doc_facts.py --check`.
 The store API refuses any read or write without a `tenant_id`, so a missing tenant is a crash, not a leak.
 

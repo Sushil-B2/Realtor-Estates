@@ -596,3 +596,58 @@ locked, payment dates, month range, reason / typed name / confirmation, suspend 
 end, a suspend confirmation not usable to turn back on, a payment not lifting a suspension, and the
 7-day rule checked directly. Updated: `tests/test_business_suspend.py` (screen wording), `tests/test_stepup.py`
 (13 gated actions).
+
+## 20. Payment provider the owner chooses (version 1.41.11) — build step (c)
+
+**What the owner asked for:** not Razorpay alone. Each business picks the company that takes its
+payments and enters that company's keys in the app. Card, UPI and wallet payments happen on the
+provider's own payment page, the way they do on a shop website. The CRM never sees card numbers.
+
+**Built now (`app/payment_gateways.py`):**
+- **Razorpay:** Key ID, Key secret, Webhook secret.
+- **Stripe:** Secret key, Webhook signing secret, page to show after payment.
+- **PhonePe:** Merchant ID, Salt key, Salt index, test or live. UPI, and cards on PhonePe's page.
+- **Another provider:** owner's payment link, Webhook secret, optional thank-you page. For any
+  provider that can send a signed notice.
+
+**Deferred (not built here):** PayU and PayPal. Both need the customer to be sent back to the CRM by a
+form post. `app/server.py` accepts form posts only for the public funnel form, so this needs a routing
+change first. Paycash and other providers: not yet scoped. "Another provider" covers them for now.
+
+**How it works:**
+- `GET /api/v1/payment-gateway` lists the providers, the steps and the fields. It never returns a secret.
+- `PUT /api/v1/payment-gateway` saves the choice (owner only, step-up `payment_gateway`). Secrets are
+  sealed per business with `aad = tenant:paygw:<field>`. A blank secret box keeps the saved one.
+  `POST /api/v1/payment-gateway/disconnect` removes it (same step-up).
+- `POST /api/v1/agency/subaccounts/{tid}/payment-requests` makes one payment page for a sub-account
+  (`months` 1–12, `amount`, `currency` INR/USD/EUR/GBP). The amount is converted to minor units (paise,
+  cents). The request is stored as `pending`.
+- `POST /api/v1/webhooks/payment-gateway/{tid}` is public. It checks the provider's own signature over
+  the exact bytes:
+  - Razorpay: HMAC-SHA256 in `x-razorpay-signature`.
+  - Stripe: `Stripe-Signature` with timestamp and `v1` HMAC, five-minute window.
+  - PhonePe: SHA-256 `X-VERIFY` with the salt key.
+  - Another provider: HMAC-SHA256 in `X-Payment-Signature` (optional `sha256=` prefix).
+  A bad or missing signature returns 401 and changes nothing.
+- A verified paid message extends the sub-account only when the reference, amount and currency all
+  match the request. Any mismatch is set to `needs_review` and nothing is extended. A repeat message
+  for a paid request does nothing. An unknown reference is reported and changes nothing.
+- `GET /api/v1/payment-requests` lists recent requests (owner). `POST .../cancel` cancels a pending one.
+
+**Existing path kept:** `POST /api/v1/payments/order` and `POST /api/v1/webhooks/payments` (the platform
+Razorpay path from earlier versions) are unchanged.
+
+**Screens:** Team & billing has a **Payment setup** card: pick a provider, see its steps, fill its boxes,
+copy the webhook address, save. Each sub-account has **Send payment page**, which shows a link to copy.
+
+**Honest limits:**
+- Tests use fake provider replies. They prove the signature rules, the request shape and the
+  matching rules. They do not prove a live provider accepts the request. Each provider must be checked
+  once with its own test keys before the owner relies on it.
+- PhonePe's endpoints and checksum follow its published format as understood at build time. Check
+  them against PhonePe's current docs with a test account first.
+
+**Tests:** `tests/test_payment_gateways.py` (29): catalogue has no secret, plain step length, validation
+in plain words, amounts, each provider's request and signature rule, the owner-only and step-up gates,
+the full path (one verified payment applies once; duplicate ignored; bad signature refused; amount
+mismatch held; cancel rules).

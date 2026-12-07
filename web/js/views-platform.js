@@ -963,8 +963,10 @@ RE.views.owner = async () => {
   if (me.user.role !== 'owner') {
     return { title: 'Owner controls', crumb: 'restricted', html: `<div class="card card-pad"><h2>Owner access required</h2><p class="muted small">Only the owner can open this page.</p></div>` };
   }
-  const [tenant, users, audit, subs] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
-    api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] }))]);
+  const [tenant, users, audit, subs, gw, prs] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
+    api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] })),
+    api('/api/v1/payment-gateway').catch(() => null),
+    api('/api/v1/payment-requests').catch(() => ({ requests: [] }))]);
   const subList = (subs && subs.subaccounts) || [];
   const flags = tenant.features || {};
   return {
@@ -983,6 +985,8 @@ RE.views.owner = async () => {
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
     ${subaccountsCard(subList)}
+
+    ${gw ? paymentSetupCard(gw, prs && prs.requests) : ''}
 
     <div style="display:grid;gap:14px;margin-bottom:14px">
       <div class="card">
@@ -1154,6 +1158,7 @@ function subaccountsCard(subs) {
       <div><b>${esc(s.name)}</b> ${chip}</div>
       <div class="small muted">${esc(until)}${reason}</div>
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-act="sub-request-open" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Send payment page</button>
         <button class="btn" data-act="sub-pay" data-id="${esc(s.tenant_id)}">Record payment (+1 month)</button>${action}
       </div></li>`;
   }).join('');
@@ -1204,6 +1209,171 @@ RE.actions['form:sub-suspend'] = async (payload, form) => {
     });
     closeModal();
     toast(`${form.dataset.name} is suspended.`, 'err');
+    route();
+  } catch (_) {}
+};
+
+// ---- 1.41.11: payment provider the owner chooses (docs/53 section 20) ----
+const PG_STATUS_CHIP = {
+  pending: '<span class="chip amber">Waiting for payment</span>',
+  paid: '<span class="chip green">Paid</span>',
+  needs_review: '<span class="chip red">Check this payment</span>',
+  cancelled: '<span class="chip grey">Cancelled</span>',
+};
+
+function paymentSetupCard(gw, requests) {
+  const cur = gw && gw.current;
+  const set = cur && cur.provider;
+  const label = set ? cur.provider_label : 'Not set up yet';
+  const list = (requests || []).slice(0, 8).map((r) => `<li style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div><b>${esc(r.subaccount_name || 'Sub-account')}</b> · ${esc(String(r.months))} month(s) · ${esc(r.currency)} ${esc((r.amount_minor / 100).toFixed(2))} ${PG_STATUS_CHIP[r.status] || ''}</div>
+      ${r.status === 'needs_review' ? `<div class="small" style="color:var(--danger)">${esc(r.review_note || '')}</div>` : ''}
+      ${r.status === 'pending' ? `<div style="margin-top:6px"><button class="btn" data-act="pr-cancel" data-id="${esc(r.id)}">Cancel this request</button></div>` : ''}
+    </li>`).join('');
+  return `<section class="card card-pad" style="margin-bottom:14px" aria-labelledby="pg-h">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+      <div><h2 id="pg-h" style="margin:0 0 4px">Payment setup</h2>
+      <p class="small muted" style="margin:0">Pick the company that takes payments for you. Their keys stay in this app and are stored in a locked form.</p></div>
+      <button class="btn primary" data-act="pg-open">${set ? 'Change or update keys' : 'Set up payments'}</button>
+    </div>
+    <p style="margin:10px 0 0"><b>Provider:</b> ${esc(label)} ${set ? '<span class="chip green">Connected</span>' : '<span class="chip grey">Not connected</span>'}</p>
+    ${list ? `<h3 style="margin:14px 0 4px;font-size:15px">Payment pages you sent</h3><ul class="plain-list" style="margin:0">${list}</ul>` : ''}
+  </section>`;
+}
+
+function pgFieldHtml(f, saved, secretsSaved) {
+  const id = `pg-f-${f.key}`;
+  const req = f.required ? '' : ' <span class="muted">(optional)</span>';
+  const hint = f.hint ? `<div class="small muted">${esc(f.hint)}</div>` : '';
+  if (f.choices && f.choices.length) {
+    const opts = f.choices.map((c) => `<option value="${esc(c)}" ${saved[f.key] === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><select class="input" id="${id}" name="${esc(f.key)}">${opts}</select>${hint}</div>`;
+  }
+  if (f.secret) {
+    const ph = secretsSaved[f.key] ? 'Saved. Leave blank to keep it.' : 'Paste it here';
+    return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><input class="input" id="${id}" name="${esc(f.key)}" type="password" autocomplete="off" placeholder="${esc(ph)}" ${f.required && !secretsSaved[f.key] ? 'required' : ''}>${hint}</div>`;
+  }
+  return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><input class="input" id="${id}" name="${esc(f.key)}" value="${esc(saved[f.key] || '')}" autocomplete="off" ${f.required ? 'required' : ''}>${hint}</div>`;
+}
+
+function pgProviderBody(catalog, providerId, gw) {
+  const meta = catalog.find((p) => p.id === providerId);
+  if (!meta) return '<p class="muted">Choose a provider above.</p>';
+  const saved = gw && gw.current && gw.current.provider === providerId ? gw.current.values : {};
+  const secretsSaved = gw && gw.current && gw.current.provider === providerId ? gw.current.secrets_saved : {};
+  return `<p class="small"><b>Who it works for:</b> ${esc(meta.pays)}</p>
+    <details open style="margin:8px 0 12px"><summary><b>Step by step</b></summary>
+      <ol style="margin:8px 0 0 18px;line-height:1.5">${meta.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+    </details>
+    ${meta.fields.map((f) => pgFieldHtml(f, saved, secretsSaved)).join('')}`;
+}
+
+RE.actions['pg-open'] = async () => {
+  let gw, catalog;
+  try {
+    gw = await api('/api/v1/payment-gateway', { fresh: true });
+    catalog = gw.providers;
+  } catch (_) { return; }
+  const current = gw.current.provider || '';
+  const options = catalog.map((p) => `<option value="${esc(p.id)}" ${p.id === current ? 'selected' : ''}>${esc(p.label)} (${esc(p.country)})</option>`).join('');
+  const pick = current || catalog[0].id;
+  modal({
+    title: 'Payment setup',
+    wide: true,
+    body: `<form data-form="pg-save" class="stack-form">
+      <p class="small">Your customers pay on the provider's own page. Card and UPI details never reach this CRM. You need a free account with the provider you choose.</p>
+      <div class="field"><label for="pg-provider">Which company takes your payments?</label>
+        <select class="input" id="pg-provider" name="provider">${options}</select></div>
+      <div id="pg-body">${pgProviderBody(catalog, pick, gw)}</div>
+      <div class="field"><label>Webhook address</label>
+        <div class="small muted">Copy this into your provider's settings. It lets the provider tell this CRM that a payment was made.</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="input" readonly value="${esc(gw.webhook_url)}" style="flex:1;min-width:220px">
+          <button type="button" class="btn" data-act="copy-text" data-text="${esc(gw.webhook_url)}">Copy</button></div></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-act="close-modal">Cancel</button>
+        ${current ? '<button type="button" class="btn danger" data-act="pg-disconnect">Remove provider</button>' : ''}
+        <button type="submit" class="btn primary">Save</button>
+      </div></form>`,
+  });
+  const sel = document.getElementById('pg-provider');
+  const body = document.getElementById('pg-body');
+  if (sel && body) {
+    sel.addEventListener('change', () => { body.innerHTML = pgProviderBody(catalog, sel.value, gw); });
+  }
+};
+
+RE.actions['form:pg-save'] = async (payload, form) => {
+  const { provider, ...values } = payload;
+  const btn = form.querySelector('button[type=submit]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    await api('/api/v1/payment-gateway', { method: 'PUT', body: { provider, values } });
+    closeModal();
+    toast('Payment setup saved. Keys are stored in a locked form.', 'ok');
+    route();
+  } catch (err) {
+    toast(err.message || 'Could not save', 'err');
+    if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+  }
+};
+
+RE.actions['pg-disconnect'] = async () => {
+  if (!window.confirm('Remove this payment provider? Payment pages you already sent will still work until they expire, but new ones cannot be made.')) return;
+  try {
+    await api('/api/v1/payment-gateway/disconnect', { method: 'POST', body: {} });
+    closeModal();
+    toast('Payment provider removed.');
+    route();
+  } catch (_) {}
+};
+
+RE.actions['sub-request-open'] = (el) => {
+  const name = el.dataset.name || 'this sub-account';
+  modal({
+    title: `Send a payment page to ${name}`,
+    body: `<form data-form="sub-payment-request" data-id="${esc(el.dataset.id)}" data-name="${esc(name)}" class="stack-form">
+      <p class="small">A payment page is made with your provider. When it is paid, the CRM adds the months below. A payment must match the amount exactly.</p>
+      <div class="field"><label for="sr-months">How many months?</label>
+        <select class="input" id="sr-months" name="months">${[1,2,3,4,5,6,7,8,9,10,11,12].map((m) => `<option value="${m}">${m}</option>`).join('')}</select></div>
+      <div class="field"><label for="sr-amount">Amount</label>
+        <input class="input" id="sr-amount" name="amount" inputmode="decimal" placeholder="for example 1500" required></div>
+      <div class="field"><label for="sr-cur">Currency</label>
+        <select class="input" id="sr-cur" name="currency">${['INR','USD','EUR','GBP'].map((c) => `<option>${c}</option>`).join('')}</select></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-act="close-modal">Cancel</button>
+        <button type="submit" class="btn primary">Make payment page</button>
+      </div></form>`,
+  });
+};
+
+RE.actions['form:sub-payment-request'] = async (payload, form) => {
+  const name = form.dataset.name || 'the sub-account';
+  const btn = form.querySelector('button[type=submit]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Making…'; }
+  try {
+    const out = await api(`/api/v1/agency/subaccounts/${encodeURIComponent(form.dataset.id)}/payment-requests`, {
+      method: 'POST', body: { months: Number(payload.months), amount: payload.amount, currency: payload.currency },
+    });
+    const url = out.request.checkout_url;
+    modal({
+      title: 'Payment page ready',
+      body: `<p>Send this link to ${esc(name)}. It is for ${esc(String(out.request.months))} month(s).</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" readonly value="${esc(url)}" style="flex:1;min-width:220px">
+        <button type="button" class="btn" data-act="copy-text" data-text="${esc(url)}">Copy link</button></div>
+        <div class="modal-actions"><button type="button" class="btn primary" data-act="close-modal">Done</button></div>`,
+    });
+    route();
+  } catch (err) {
+    toast(err.message || 'Could not make the payment page', 'err');
+    if (btn) { btn.disabled = false; btn.textContent = 'Make payment page'; }
+  }
+};
+
+RE.actions['pr-cancel'] = async (el) => {
+  try {
+    await api(`/api/v1/payment-requests/${encodeURIComponent(el.dataset.id)}/cancel`, { method: 'POST', body: {} });
+    toast('Payment page cancelled.');
     route();
   } catch (_) {}
 };

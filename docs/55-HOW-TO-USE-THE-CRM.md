@@ -135,6 +135,22 @@ Nothing is deleted when a sub-account is stopped or locked. Its information stay
 
 ---
 
+## Journey 7d: Take payments through the company you choose (owner only)
+
+Use this to pick the company that takes payments for you, and to send a payment page to a sub-account.
+
+1. Open **Owner controls**, then **Payment setup**.
+2. Press **Set up payments**.
+3. Pick your company from the list. Read **Step by step**. Each step tells you where to click.
+4. Copy the **Webhook address** and paste it into your company's settings, as the steps say.
+5. Type the keys and passwords in the boxes. Press **Save**. You will be asked to confirm with your password.
+6. Your keys are kept in a locked form. The screen never shows them again. To change one, leave its box
+   blank to keep it, or type a new one.
+7. To charge a sub-account, press **Send payment page** on its row. Choose the months and the amount.
+   Copy the link and send it to them.
+8. When they pay, the CRM adds the months by itself. If the amount does not match, the payment is held
+   under **Payment pages you sent** as "Check this payment". Look at it in your provider.
+
 ## Journey 7c: Change what my Today page shows
 
 1. Click **Today** in the left menu.

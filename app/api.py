@@ -45,6 +45,7 @@ from . import proofing as pf
 from . import totp as totpmod
 from . import sessions as sess
 from . import stepup
+from . import payment_gateways as pg_mod
 from .stepup import SPENT
 from . import audit_retention as aud_ret
 from . import meters as ut
@@ -9221,6 +9222,226 @@ def agency_subaccount_payment(ctx: Ctx) -> dict:
     child = {**child, "billing_paid_until": until}
     return {"tenant_id": child["id"], "billing_paid_until": until,
             "billing_state": subaccount_control.billing_state(child, at)}
+
+
+# ==========================================================================
+# 1.41.11: the payment provider the owner chooses (docs/53 section 20)
+# Owner only. Secrets are sealed at rest and never returned. The provider's
+# webhook is public and checked by that provider's own signature rule.
+# ==========================================================================
+def _gw_aad(tid: str, key: str) -> str:
+    return f"{tid}:paygw:{key}"
+
+
+def _webhook_url(ctx: Ctx) -> str:
+    host = str(ctx.headers.get("x-forwarded-host") or ctx.headers.get("host") or "").split(",")[0].strip()
+    path = f"/api/v1/webhooks/payment-gateway/{ctx.tid}"
+    return f"https://{host}{path}" if host else path
+
+
+def _gateway_public(tenant: dict) -> dict:
+    gw = tenant.get("payment_gateway") or {}
+    provider = str(gw.get("provider") or "")
+    saved = gw.get("secrets") or {}
+    return {
+        "provider": provider,
+        "provider_label": pg_mod.PROVIDERS.get(provider, {}).get("label", ""),
+        "values": dict(gw.get("values") or {}),
+        "secrets_saved": {k: bool(saved.get(k)) for k in pg_mod.secret_keys(provider)} if provider else {},
+        "updated_at": int(gw.get("updated_at") or 0),
+        "updated_by": str(gw.get("updated_by") or ""),
+    }
+
+
+def _gateway_cfg(tid: str, gw: dict) -> dict:
+    """Plain values for the adapters. Secrets are opened here, in memory, for one call."""
+    cfg = dict(gw.get("values") or {})
+    for key, blob in (gw.get("secrets") or {}).items():
+        try:
+            cfg[key] = sec.unseal(blob, aad=_gw_aad(tid, key))
+        except ValueError:
+            raise ApiError(409, "GATEWAY_KEY_UNREADABLE",
+                           "The saved payment keys could not be read. Open Payment setup and save them again.")
+    return cfg
+
+
+def _tenant_record(ctx: Ctx) -> dict:
+    return ctx.store.get("tenants", ctx.tid, ctx.tid) or ctx.tenant or {}
+
+
+@route("GET", r"/api/v1/payment-gateway", min_role="owner")
+def payment_gateway_get(ctx: Ctx) -> dict:
+    return {"providers": pg_mod.catalogue(), "current": _gateway_public(_tenant_record(ctx)),
+            "webhook_url": _webhook_url(ctx)}
+
+
+@route("PUT", r"/api/v1/payment-gateway", min_role="owner")
+def payment_gateway_save(ctx: Ctx) -> dict:
+    if not isinstance(ctx.body, dict):
+        raise ApiError(422, "VALIDATION_FAILED", "Send the payment setup as a form of boxes.")
+    provider = str(ctx.body.get("provider") or "").strip()
+    if provider not in pg_mod.PROVIDERS:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a payment provider from the list.")
+    values = ctx.body.get("values") or {}
+    if not isinstance(values, dict):
+        raise ApiError(422, "VALIDATION_FAILED", "Send the settings as a list of boxes.")
+    tenant = _tenant_record(ctx)
+    current = tenant.get("payment_gateway") or {}
+    same = current.get("provider") == provider
+    saved_secrets = dict(current.get("secrets") or {}) if same else {}
+    keep = frozenset(k for k in pg_mod.secret_keys(provider)
+                     if not str(values.get(k) or "").strip() and saved_secrets.get(k))
+    clean, problems = pg_mod.validate_settings(provider, values, keep=keep)
+    if problems:
+        raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
+    ctx.require_step_up("payment_gateway", provider or "none")
+    secrets_out = {}
+    changed_secret_fields: list[str] = []
+    for key in pg_mod.secret_keys(provider):
+        raw = str(values.get(key) or "").strip()
+        if raw:
+            secrets_out[key] = sec.seal(raw, aad=_gw_aad(ctx.tid, key))
+            changed_secret_fields.append(key)
+        elif key in keep:
+            secrets_out[key] = saved_secrets[key]
+    plain = {k: v for k, v in clean.items() if k not in pg_mod.secret_keys(provider)}
+    at = now()
+    email = ctx.user.get("email", "")
+    saved = ctx.store.update("tenants", ctx.tid, ctx.tid, {"payment_gateway": {
+        "provider": provider, "values": plain, "secrets": secrets_out,
+        "updated_at": at, "updated_by": email,
+    }})
+    if saved is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not save the payment setup. Try again.")
+    ctx.audit("payment_gateway.saved", ctx.tid, {"provider": provider, "plain_fields": sorted(plain),
+                                                 "secret_fields_changed": changed_secret_fields})
+    updated = _tenant_record(ctx)
+    return {"saved": True, "current": _gateway_public(updated), "webhook_url": _webhook_url(ctx)}
+
+
+@route("POST", r"/api/v1/payment-gateway/disconnect", min_role="owner")
+def payment_gateway_disconnect(ctx: Ctx) -> dict:
+    tenant = _tenant_record(ctx)
+    if not (tenant.get("payment_gateway") or {}).get("provider"):
+        raise ApiError(409, "NOT_SET", "No payment provider is set up.")
+    ctx.require_step_up("payment_gateway", "disconnect")
+    if ctx.store.update("tenants", ctx.tid, ctx.tid, {"payment_gateway": {}}) is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not remove the payment provider. Try again.")
+    ctx.audit("payment_gateway.removed", ctx.tid, {})
+    return {"removed": True}
+
+
+def _money_or_400(amount, currency: str) -> int:
+    try:
+        return pg_mod.to_minor(amount, currency)
+    except pg_mod.GatewayError as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/payment-requests", min_role="owner")
+def agency_payment_request_create(ctx: Ctx) -> dict:
+    """Send a payment page to a sub-account for N months. The provider's webhook records the payment."""
+    child = _own_subaccount(ctx)
+    try:
+        months = int(ctx.body.get("months") or 0)
+    except (TypeError, ValueError):
+        months = 0
+    if not 1 <= months <= 12:
+        raise ApiError(422, "VALIDATION_FAILED", "months must be a whole number from 1 to 12.")
+    currency = str(ctx.body.get("currency") or "INR").strip().upper()
+    amount_minor = _money_or_400(ctx.body.get("amount"), currency)
+    gw = _tenant_record(ctx).get("payment_gateway") or {}
+    if not gw.get("provider"):
+        raise ApiError(409, "GATEWAY_NOT_SET", "Set up a payment provider first: Settings, then Team & billing, then Payment setup.")
+    cfg = _gateway_cfg(ctx.tid, gw)
+    reference = pg_mod.new_reference()
+    try:
+        page = pg_mod.checkout(gw["provider"], cfg, reference=reference, amount_minor=amount_minor,
+                               currency=currency,
+                               description=f"{child.get('name', 'Sub-account')}: {months} month(s) of CRM access",
+                               webhook_url=_webhook_url(ctx))
+    except pg_mod.GatewayError as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
+    rec = ctx.store.insert("payment_requests", ctx.tid, {
+        "reference": reference, "subaccount_id": child["id"], "subaccount_name": child.get("name", ""),
+        "months": months, "amount_minor": amount_minor, "currency": currency,
+        "provider": gw["provider"], "status": "pending", "checkout_url": page["url"],
+        "provider_ref": page.get("provider_ref", ""), "created_by": ctx.user.get("email", ""),
+    }, prefix="prq")
+    ctx.audit("payment_request.created", child["id"], {"request": rec["id"], "months": months,
+                                                       "amount_minor": amount_minor, "currency": currency})
+    return {"request": rec}
+
+
+@route("GET", r"/api/v1/payment-requests", min_role="owner")
+def payment_requests_list(ctx: Ctx) -> dict:
+    rows = sorted(ctx.store.all("payment_requests", ctx.tid), key=lambda r: r.get("created_at") or 0, reverse=True)
+    return {"requests": [{k: v for k, v in r.items() if k != "checkout_url" or r.get("status") == "pending"}
+                         for r in rows[:50]]}
+
+
+@route("POST", r"/api/v1/payment-requests/(?P<rid>[\w]+)/cancel", min_role="owner")
+def payment_request_cancel(ctx: Ctx) -> dict:
+    req = ctx.store.get("payment_requests", ctx.tid, ctx.params["rid"])
+    if req is None:
+        raise ApiError(404, "NOT_FOUND", "Payment request not found.")
+    if req.get("status") != "pending":
+        raise ApiError(409, "NOT_PENDING", "Only a request that is still waiting for payment can be cancelled.")
+    ctx.store.update("payment_requests", ctx.tid, req["id"], {"status": "cancelled"})
+    ctx.audit("payment_request.cancelled", req["id"], {"subaccount_id": req.get("subaccount_id", "")})
+    return {"cancelled": True}
+
+
+def _apply_gateway_payment(ctx: Ctx, tid: str, event: dict) -> dict:
+    """Record a verified payment. A payment extends the sub-account only if it matches the request exactly."""
+    if not event["paid"]:
+        return {"ok": True, "outcome": "ignored"}
+    req = next((r for r in ctx.store.all("payment_requests", tid) if r.get("reference") == event["reference"]), None)
+    if req is None:
+        return {"ok": False, "outcome": "unknown_reference", "reason": "No payment request has this reference."}
+    if req.get("status") == "paid":
+        return {"ok": True, "outcome": "duplicate"}
+    problem = ""
+    if req.get("status") != "pending":
+        problem = f"The request was already {req.get('status')} when the payment arrived."
+    elif event["amount_minor"] != req["amount_minor"] or event["currency"] != req["currency"]:
+        problem = "The amount paid does not match the request. Check the payment in your provider."
+    child = next((t for t in ctx.store.db["tenants"]
+                  if t["id"] == req.get("subaccount_id") and t.get("parent_agency_tenant_id") == tid), None)
+    if not problem and child is None:
+        problem = "The sub-account for this request no longer exists."
+    if problem:
+        ctx.store.update("payment_requests", tid, req["id"], {
+            "status": "needs_review", "review_note": problem[:200], "provider_event_id": event["event_id"],
+            "paid_amount_minor": event["amount_minor"], "paid_currency": event["currency"]})
+        ctx.store.audit(tid, "payment-gateway", "payment_request.needs_review", req["id"], {"reason": problem})
+        return {"ok": True, "outcome": "needs_review", "reason": problem}
+    at = now()
+    until = subaccount_control.extend_paid_until(child, int(req["months"]), at)
+    _save_subaccount(ctx, child["id"], {"billing_paid_until": until, "billing_last_payment_at": at,
+                                        "billing_last_payment_months": int(req["months"])})
+    ctx.store.update("payment_requests", tid, req["id"], {
+        "status": "paid", "paid_at": at, "provider_event_id": event["event_id"], "paid_until": until,
+        "paid_amount_minor": event["amount_minor"], "paid_currency": event["currency"]})
+    ctx.store.audit(tid, "payment-gateway", "payment_request.paid", req["id"],
+                    {"subaccount_id": child["id"], "months": int(req["months"]), "paid_until": until})
+    return {"ok": True, "outcome": "applied", "paid_until": until}
+
+
+@route("POST", r"/api/v1/webhooks/payment-gateway/(?P<tid>[\w]+)", public=True, bucket="public")
+def payment_gateway_webhook(ctx: Ctx) -> dict:
+    """The business's own provider calls this. The signature rule belongs to the provider chosen."""
+    tid = ctx.params["tid"]
+    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == tid), None)
+    gw = (tenant or {}).get("payment_gateway") or {}
+    if not gw.get("provider"):
+        raise ApiError(404, "NOT_FOUND", "No payment provider is set up for this address.")
+    cfg = _gateway_cfg(tid, gw)
+    try:
+        event = pg_mod.verify_and_normalize(gw["provider"], cfg, ctx.headers, ctx.raw)
+    except pg_mod.GatewayError as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
+    return _apply_gateway_payment(ctx, tid, event)
 
 
 @route("POST", r"/api/v1/workflows/dag/validate", min_role="agent")
