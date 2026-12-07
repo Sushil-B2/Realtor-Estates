@@ -93,6 +93,13 @@ def test_plans_are_checked_in_plain_words():
     assert len(plans) == 1 and "same name and cycle" in problems[0]
 
 
+def test_a_plan_below_one_whole_unit_is_refused_before_it_reaches_a_provider():
+    plans, problems = pb.validate_plans([{"name": "Tiny", "cycle": "monthly", "currency": "INR", "amount": "0.50"}])
+    assert plans == [] and problems == ["Tiny: the amount must be at least 1 INR, the smallest a payment provider accepts."]
+    plans, problems = pb.validate_plans([{"name": "One", "cycle": "monthly", "currency": "INR", "amount": "1"}])
+    assert problems == [] and plans[0]["amount_minor"] == 100
+
+
 def test_provider_plans_are_kept_per_price_so_a_new_price_never_reuses_an_old_plan():
     old = [_plan(provider_plan_ids={pb.plan_key("razorpay", 99900): "plan_1"})]
     same, _ = pb.validate_plans([{"name": "Pro", "cycle": "monthly", "amount": "999"}])
@@ -173,6 +180,14 @@ def test_webhook_messages_are_read_as_subscription_events_only_when_they_are():
     assert pb.message_event("razorpay", {"event": "payment_link.paid", "payload": {}}, {}) is None
     halted = {"event": "subscription.halted", "payload": {"subscription": {"entity": {"id": "sub_1"}}}}
     assert pb.message_event("razorpay", halted, {"x-razorpay-event-id": "evt_10"})["status"] == "halted"
+    # 1.42.5 review: activation and payment trouble are recorded too (Razorpay's subscription event list)
+    for name in ("activated", "pending", "paused", "resumed"):
+        evt = {"event": f"subscription.{name}", "payload": {"subscription": {"entity": {"id": "sub_1"}}}}
+        assert pb.message_event("razorpay", evt, {"x-razorpay-event-id": f"evt_{name}"}) == {
+            "kind": "status", "event_id": f"evt_{name}", "sub": "sub_1", "status": name}
+    # an event the workspace does not need is still ignored
+    assert pb.message_event("razorpay", {"event": "subscription.updated",
+                                         "payload": {"subscription": {"entity": {"id": "sub_1"}}}}, {}) is None
 
     invoice = {"id": "evt_s1", "type": "invoice.paid",
                "data": {"object": {"status": "paid", "amount_paid": 99900, "currency": "inr",
@@ -248,6 +263,17 @@ def test_a_halted_subscription_is_recorded_on_the_workspace():
     st = FakeStore()
     pb.apply_event(st, "root", {"kind": "status", "event_id": "evt_h", "sub": "sub_1", "status": "halted"}, NOW)
     assert st.db["tenants"][1]["subscription"]["status"] == "halted"
+
+
+def test_activation_is_recorded_but_grants_no_access_without_a_paid_renewal():
+    st = FakeStore()
+    before = st.db["tenants"][1].get("billing_paid_until")
+    out = pb.apply_event(st, "root", {"kind": "status", "event_id": "evt_a", "sub": "sub_1",
+                                      "status": "activated"}, NOW)
+    assert out == {"ok": True, "outcome": "status", "status": "activated"}
+    child = st.db["tenants"][1]
+    assert child["subscription"]["status"] == "activated"
+    assert child.get("billing_paid_until") == before   # no paid renewal, so the paid-until date does not move
 
 
 # ============================================================ Part B: live server

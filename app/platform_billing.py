@@ -39,6 +39,9 @@ AUTO_RENEW = ("razorpay", "stripe")
 MAX_PLANS = 12
 # Razorpay subscriptions need a number of cycles. 120 monthly or 10 yearly is ten years.
 RAZORPAY_TOTAL_COUNT = {"monthly": 120, "annual": 10}
+# Razorpay: "The amount must be at least INR 1.00" for a plan (checked 2026-12-07). Used for every currency:
+# a plan below one whole unit is refused here, not at the provider.
+MIN_PLAN_MINOR = 100
 UNAVAILABLE = ("Automatic renewal works with Razorpay or Stripe. "
                "Use a renewal link for this provider.")
 RENEWAL_KIND = "subscription_renewal"
@@ -80,6 +83,9 @@ def validate_plans(rows: Any) -> tuple[list[dict[str, Any]], list[str]]:
             amount_minor = pg.to_minor(row.get("amount"), currency)
         except pg.GatewayError as exc:
             problems.append(f"{name}: {exc.message}")
+            continue
+        if amount_minor < MIN_PLAN_MINOR:
+            problems.append(f"{name}: the amount must be at least 1 {currency}, the smallest a payment provider accepts.")
             continue
         pid = plan_id_for(name, cycle)
         if pid in seen:
@@ -189,12 +195,22 @@ def start_mandate(provider: str, cfg: dict[str, str], plan: dict[str, Any], prov
 
 # ---------------------------------------------------------------- webhook messages
 
+RAZORPAY_STATUS_EVENTS = (
+    "subscription.activated", "subscription.pending", "subscription.halted", "subscription.paused",
+    "subscription.resumed", "subscription.cancelled", "subscription.completed",
+)
+
+
 def message_event(provider: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any] | None:
     """Turn a message (already signature-checked by payment_gateways) into a subscription event.
     Returns None when the message is not about a subscription, so the one-time payment path handles it.
 
-    kinds: "renewal" (a charge), "linked" (checkout gave us the subscription id), "status" (halted,
-    cancelled, deleted, payment failed).
+    kinds: "renewal" (a charge), "linked" (checkout gave us the subscription id), "status" (activated,
+    pending, halted, paused, resumed, cancelled, completed, deleted, payment failed).
+
+    A status event only records the provider's state on the workspace. Access is never granted by a
+    status event: the workspace's paid-until date moves only on a paid renewal (apply_event). Event names
+    are from Razorpay's subscription webhook list (checked 2026-12-07).
     """
     if provider == "razorpay":
         event = str(body.get("event") or "")
@@ -208,7 +224,7 @@ def message_event(provider: str, body: dict[str, Any], headers: dict[str, str]) 
             return {"kind": "renewal", "event_id": event_id, "sub": sub_id,
                     "paid": pay.get("status") == "captured",
                     "amount_minor": int(pay.get("amount") or 0), "currency": str(pay.get("currency") or "").upper()}
-        if event in ("subscription.halted", "subscription.cancelled", "subscription.completed"):
+        if event in RAZORPAY_STATUS_EVENTS:
             event_id = str(headers.get("x-razorpay-event-id") or f"{event}:{sub_id}")
             return {"kind": "status", "event_id": event_id, "sub": sub_id, "status": event.split(".", 1)[1]}
         return None
