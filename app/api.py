@@ -1538,6 +1538,9 @@ def tenant_invite(ctx: Ctx) -> dict:
     # to happen at payout time.
     if role not in ("admin", "manager", "agent", "viewer"):
         raise ApiError(400, "VALIDATION_FAILED", "Role must be admin, manager, agent or viewer.")
+    if role == "admin" and ctx.role != "owner":
+        # 1.42.4: an Admin is created by the Owner only, with or without settings (decision 2026-12-07).
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only the Owner creates an Admin sign-in.")
     if ctx.role != "owner" and perm_mod.RANK[role] > perm_mod.RANK.get(ctx.role, 0):
         raise ApiError(403, "FORBIDDEN_SCOPE", "You can only create sign-ins at your own role or below it.")
     if own_perms:
@@ -1563,7 +1566,7 @@ def tenant_invite(ctx: Ctx) -> dict:
             "failed_attempts": 0,
             "invited_by": ctx.user["id"],
             "department": department,
-            "permissions": own_perms,
+            "permissions": {k: False for k, v in own_perms.items() if v is False},
         },
         prefix="usr",
     )
@@ -1589,7 +1592,13 @@ def tenant_user_access(ctx: Ctx) -> dict:
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
     patch: dict = {}
+    # 1.42.4: the same target rules (owner, self, rank) apply to every change on this route, and a
+    # department is changed by the Owner only.
+    if target.get("role") == "owner" and ctx.role != "owner":
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can change the owner account.")
     if "department" in body:
+        if ctx.role != "owner":
+            raise ApiError(403, "FORBIDDEN_SCOPE", "Only the Owner changes a team member's department.")
         dept = sec.clean(body.get("department") or "", 20)
         if dept and dept not in perm_mod.DEPARTMENTS:
             raise ApiError(422, "VALIDATION_FAILED", "Choose a department: sales, marketing, hr or other.")
@@ -1598,13 +1607,16 @@ def tenant_user_access(ctx: Ctx) -> dict:
         wants, problems = perm_mod.clean_member(body.get("permissions"))
         if problems:
             raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
-        if target.get("role") == "owner" and ctx.role != "owner":
-            raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can change the owner account.")
-        why = perm_mod.may_customise(ctx.tenant, {**ctx.user, "role": ctx.role}, target, wants)
+        # 1.42.4: a save changes only the keys it sends. Only narrowings (False) are stored. Turning a
+        # narrowing back on is a grant: the actor must hold that permission. Removing a narrowing is one too.
+        existing = {k: v for k, v in dict(target.get("permissions") or {}).items() if v is False}
+        widening = {cap: True for cap, value in wants.items() if value is True and existing.get(cap) is False}
+        why = perm_mod.may_customise(ctx.tenant, {**ctx.user, "role": ctx.role}, target, widening)
         if why:
             raise ApiError(403, "FORBIDDEN_SCOPE", why)
         ctx.require_step_up("role_change", uid)
-        patch["permissions"] = wants
+        merged = {**existing, **wants}
+        patch["permissions"] = {k: False for k, v in merged.items() if v is False}
     saved = ctx.store.update("users", ctx.tid, uid, patch)
     if saved is None:
         raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
@@ -1658,6 +1670,11 @@ def tenant_user_patch(ctx: Ctx) -> dict:
         raise ApiError(422, "VALIDATION_FAILED",
                        "Change permissions or department at /api/v1/tenant/users/{uid}/access.")
     ctx.require("manage_users")
+    # 1.42.4: only the Owner changes a team member's role (rank). Checked before any confirmation is asked.
+    if "role" in ctx.body and ctx.role != "owner":
+        current = ctx.store.get("users", ctx.tid, uid)
+        if current and sec.clean(ctx.body.get("role") or "", 20) != current.get("role"):
+            raise ApiError(403, "FORBIDDEN_SCOPE", "Only the Owner changes a team member's role.")
     # Sensitive identity changes require distinct confirmations targeted at this
     # user id. Ungated work stays small: a rename, a phone number, an avatar.
     if ctx.body.get("mfa_reset") is True:
@@ -2041,11 +2058,13 @@ def contacts_patch(ctx: Ctx) -> dict:
     changed = [k for k in patch if k != "last_activity_at"]
     # Undo history (1.42.3): the values this save replaces, and the deal stages a stage change moves.
     # The last five changes are kept, and erasure clears them.
-    prev_stages = {d["id"]: d.get("stage") for d in ctx.store.all("deals", ctx.tid)
-                   if d.get("contact_id") == cid} if "stage" in patch else {}
-    snap = {"at": now(), "by": ctx.user.get("email", ""), "before": {k: c.get(k) for k in changed},
-            "deal_stages": prev_stages}
-    patch["_history"] = [*(c.get("_history") or [])[-4:], snap]
+    # 1.42.4: a save that changes nothing adds no entry, so it cannot push real history out.
+    if changed:
+        prev_stages = {d["id"]: d.get("stage") for d in ctx.store.all("deals", ctx.tid)
+                       if d.get("contact_id") == cid} if "stage" in patch else {}
+        snap = {"at": now(), "by": ctx.user.get("email", ""), "before": {k: c.get(k) for k in changed},
+                "deal_stages": prev_stages}
+        patch["_history"] = [*(c.get("_history") or [])[-4:], snap]
     updated = ctx.store.update("contacts", ctx.tid, cid, patch)
     if "stage" in patch:
         for d in ctx.store.all("deals", ctx.tid):

@@ -754,5 +754,23 @@ Super Admin-only routes.
   change a member, and only someone holding a permission can grant it. A manager cannot create an Admin.
 - Undo: `_history` on each contact, last five changes, with prior values and deal stages. Erasure clears it.
 - Admin may delete and restore leads (PRD section 11.1). Lead delete still needs the typed word and step-up `lead_delete`.
-- Known gap: the undo depth of five and the `may_customise` rules are the first design; the Owner has not yet reviewed them.
-- Tests: `tests/test_team_permissions.py` (23).
+- Review (2026-12-07): see section 25.
+- Tests: `tests/test_team_permissions.py` (31).
+
+## 25. Review fixes for team roles (version 1.42.4)
+
+Review of 1.42.3 (`reviews/step3-review-2026-12-07.md`, kept outside the repo). Decisions by the Owner on 2026-12-07:
+- Role and department: the Owner alone. Admin is kept for now; its removal from the hierarchy is open.
+- An Admin is created by the Owner only.
+- Agents do not undo by default.
+
+Changes:
+- Role route: only the Owner changes a role; refused before any confirmation (H1).
+- Access route: department is the Owner's; the owner, self and rank rules apply to every change on the route (H1).
+- Permissions: a save changes only the keys it sends. Only narrowings are stored. Turning a narrowing on is a grant (H2).
+- Undo: an empty save adds no history entry (L1). Erased-undo test asserts exactly `ERASED` (L2).
+- Agent undo default off (M1). Admin creation Owner-only (M3).
+
+Open, not changed here: the Super Admin is a separate account outside every workspace. A test confirms a
+workspace owner cannot reach another user by id. The rule for the hierarchy (Admin removed, or Owner, Manager,
+Sales, Marketing, HR) needs a decision first.

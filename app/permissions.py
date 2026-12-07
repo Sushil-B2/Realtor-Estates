@@ -4,6 +4,7 @@ Three layers decide what a team member may do:
 
 1. The role's ceiling. Each role has a default set of permissions. The Owner may lower or raise a role's
    ceiling in the workspace's permission table (`tenant.permission_table`). The Owner is never restricted.
+   Only the Owner changes a team member's role or department (1.42.4).
 2. The member's own setting (`user.permissions`). It can only narrow the ceiling: a member can be given
    less than the role allows, never more.
 3. Who may change a setting. An Owner, Admin or Manager may customise a team member's settings, but:
@@ -36,14 +37,15 @@ _ALL = {c: True for c in CAPABILITIES}
 _NONE = {c: False for c in CAPABILITIES}
 
 # Defaults before the Owner changes anything. They match the PRD: Admin and Manager may edit, delete,
-# restore and undo leads and contacts, and create and customise sign-ins. Agents may edit and undo.
+# restore and undo leads and contacts, and create and customise sign-ins. Agents may edit leads and
+# contacts (as before this version); undo for agents is off until the Owner turns it on (1.42.4).
 ROLE_DEFAULTS: dict[str, dict[str, bool]] = {
     "owner": _ALL,
     "admin": {**_NONE, "records.edit": True, "records.delete": True, "records.restore": True,
               "records.undo": True, "team.create": True, "team.customise": True},
     "manager": {**_NONE, "records.edit": True, "records.delete": True, "records.restore": True,
                 "records.undo": True, "team.create": True, "team.customise": True},
-    "agent": {**_NONE, "records.edit": True, "records.undo": True},
+    "agent": {**_NONE, "records.edit": True},
     "viewer": dict(_NONE),
     "channel_partner": dict(_NONE),
 }

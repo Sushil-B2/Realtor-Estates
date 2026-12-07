@@ -1,3 +1,16 @@
+## 1.42.4 — 2026-12-07 (Team review fixes: who changes roles and departments)
+
+- Changed: only the Owner changes a team member's **role** or **department**. Before, an Admin could change a role.
+  Checked before any confirmation is asked, on the role route and the access route.
+- Fixed: a department change now meets the same rules as a permission change (owner, self and rank). A Manager
+  could move an Admin's department before this fix.
+- Changed: saving a member's permissions changes only the keys sent. Before, one save could remove another
+  narrowing. Turning a narrowing back on is a grant and needs that permission (the same check as before).
+- Changed: an Admin is created by the Owner only, with or without settings.
+- Changed: agents do not undo by default. The Owner turns undo on for agents in the permission table.
+- Fixed: a save that changes nothing adds no undo entry, so it cannot push real history out.
+- Tests: `tests/test_team_permissions.py` (31). Nine of the new tests fail on 1.42.3, which shows they cover the fixes.
+
 ## 1.42.3 — 2026-12-07 (Team roles and permission table)
 
 - New: a permission table the Owner edits. Each role's ceiling is set there; the Owner is never restricted.

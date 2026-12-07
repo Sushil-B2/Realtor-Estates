@@ -29,7 +29,8 @@ def test_the_defaults_match_the_prd_for_each_role():
         assert eff["records.edit"] and eff["records.delete"] and eff["records.restore"] and eff["records.undo"]
         assert eff["team.create"] and eff["team.customise"]
     agent = perm.effective(OWNER_T, _u("agent"))
-    assert agent["records.edit"] and agent["records.undo"] and not agent["records.delete"]
+    # 1.42.4: agents edit by default; undo is off until the Owner turns it on for agents
+    assert agent["records.edit"] and not agent["records.undo"] and not agent["records.delete"]
     assert not any(perm.effective(OWNER_T, _u("viewer")).values())
     assert not any(perm.effective(OWNER_T, _u("channel_partner")).values())
 
@@ -227,32 +228,33 @@ def test_undo_puts_back_the_last_change_and_only_once(workspace):
     assert status == 409 and body["error"]["code"] == "NOTHING_TO_UNDO"
 
 
-def test_an_agent_may_edit_and_undo_but_not_delete(workspace):
+def test_an_agent_may_edit_but_not_undo_or_delete_by_default(workspace):
     tid, name, s = workspace
     cid = _contact(s, "Ravi")
-    _, body = _new_member(s, "agent.ops@team.example", "agent")
+    _new_member(s, "agent.ops@team.example", "agent")
     agent = Session()
     agent.login("agent.ops@team.example", PW)
     status, res, _ = agent.call("PATCH", f"/api/v1/contacts/{cid}", {"name": "Ravi P"})
     assert status == 200
     status, res, _ = agent.call("POST", f"/api/v1/contacts/{cid}/undo", {})
-    assert status == 200 and res["contact"]["name"] == "Ravi"
+    assert status == 403 and res["error"]["code"] == "FORBIDDEN_SCOPE"
     status, res, _ = agent.call("DELETE", f"/api/v1/contacts/{cid}", {"confirm": "DELETE"})
     assert status == 403 and res["error"]["code"] == "FORBIDDEN_SCOPE"
 
 
-def test_the_owner_can_take_undo_away_from_agents(workspace):
+def test_the_owner_can_give_agents_undo(workspace):
     tid, name, s = workspace
     cid = _contact(s, "Meera")
     _new_member(s, "agent.two@team.example", "agent")
     agent = Session()
     agent.login("agent.two@team.example", PW)
     s.call("PATCH", f"/api/v1/contacts/{cid}", {"name": "Meera R"})
-    status, _, _ = s.call("PUT", "/api/v1/tenant/permissions", {"table": {"agent": {"records.undo": False}}},
+    assert agent.call("POST", f"/api/v1/contacts/{cid}/undo", {})[0] == 403
+    status, _, _ = s.call("PUT", "/api/v1/tenant/permissions", {"table": {"agent": {"records.undo": True}}},
                           headers=step_up_headers(s, "role_change", "permissions", password="Child@Pass12345"))
     assert status == 200
     status, res, _ = agent.call("POST", f"/api/v1/contacts/{cid}/undo", {})
-    assert status == 403
+    assert status == 200 and res["contact"]["name"] == "Meera"
 
 
 def test_erasure_clears_the_undo_history(workspace):
@@ -262,8 +264,9 @@ def test_erasure_clears_the_undo_history(workspace):
     assert s.call("PATCH", f"/api/v1/contacts/{cid}", {"name": "Kiran M"})[0] == 200
     status, body, _ = s.call("POST", f"/api/v1/contacts/{cid}/erase", {"reason": "Data principal asked for erasure"})
     assert status == 200, body
+    # 1.42.4: after erasure the answer is exactly ERASED, because the erased check comes before the history check
     status, body, _ = s.call("POST", f"/api/v1/contacts/{cid}/undo", {})
-    assert status == 409 and body["error"]["code"] in ("ERASED", "NOTHING_TO_UNDO")
+    assert status == 409 and body["error"]["code"] == "ERASED"
     assert "Kiran" not in str(body)
 
 
@@ -281,3 +284,140 @@ def test_an_admin_may_delete_and_restore_a_lead(workspace):
     status, body, _ = admin.call("POST", f"/api/v1/leads/deleted/{cid}/restore")
     assert status == 200, body
     assert admin.call("GET", f"/api/v1/contacts/{cid}")[0] == 200
+
+
+# ============================================================ 1.42.4 review fixes
+
+def test_a_manager_cannot_change_an_admins_department_or_their_own(workspace):
+    """H1: the Owner alone changes a department, on every path, not only through the permissions field."""
+    tid, name, s = workspace
+    _, adm = _new_member(s, "adm.dept@team.example", "admin")
+    admin_id = adm["user"]["id"]
+    _, mgr = _new_member(s, "mgr.dept@team.example", "manager")
+    mgr_id = mgr["user"]["id"]
+    manager = Session()
+    manager.login("mgr.dept@team.example", PW)
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{admin_id}/access", {"department": "sales"})
+    assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{mgr_id}/access", {"department": "hr"})
+    assert status == 403
+    # the Owner may, and the change is kept
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{admin_id}/access", {"department": "hr"})
+    assert status == 200 and body["user"]["department"] == "hr"
+
+
+def test_only_the_owner_changes_a_role(workspace):
+    """H1: rank is the Owner's to set. An Admin cannot move a peer, a manager or a team member."""
+    tid, name, s = workspace
+    _, adm = _new_member(s, "adm.role@team.example", "admin")
+    _, peer = _new_member(s, "peer.role@team.example", "admin")
+    _, agt = _new_member(s, "agt.role@team.example", "agent")
+    admin = Session()
+    admin.login("adm.role@team.example", PW)
+    headers = step_up_headers(admin, "role_change", peer["user"]["id"], password=PW)
+    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}", {"role": "viewer"},
+                                 headers=headers)
+    assert status == 403 and "Only the Owner" in body["error"]["message"]
+    # refused before any confirmation is asked for
+    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "manager"})
+    assert status == 403
+    # the same value sent back is not a change, so it is not refused
+    headers = step_up_headers(admin, "role_change", agt["user"]["id"], password=PW)
+    status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "agent"}, headers=headers)
+    assert status == 200, body
+    # the Owner may change a role
+    headers = step_up_headers(s, "role_change", agt["user"]["id"], password="Child@Pass12345")
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{agt['user']['id']}", {"role": "viewer"}, headers=headers)
+    assert status == 200 and body["user"]["role"] == "viewer"
+
+
+def test_an_admin_cannot_create_an_admin_with_or_without_settings(workspace):
+    """M3: only the Owner creates an Admin. The refusal is the same with or without settings."""
+    tid, name, s = workspace
+    _new_member(s, "adm.maker@team.example", "admin")
+    admin = Session()
+    admin.login("adm.maker@team.example", PW)
+    status, body = _new_member(admin, "adm.new1@team.example", "admin")
+    assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    status, body = _new_member(admin, "adm.new2@team.example", "admin", permissions={"records.edit": False})
+    assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    # the Owner creates one
+    status, body = _new_member(s, "adm.new3@team.example", "admin")
+    assert status == 200, body
+
+
+def test_a_save_changes_only_the_keys_it_sends(workspace):
+    """H2: one save does not remove another narrowing."""
+    tid, name, s = workspace
+    _, body = _new_member(s, "h2.agent@team.example", "agent")
+    uid = body["user"]["id"]
+    assert s.call("PATCH", f"/api/v1/tenant/users/{uid}/access", {"permissions": {"records.edit": False}},
+                  headers=step_up_headers(s, "role_change", uid, password="Child@Pass12345"))[0] == 200
+    status, res, _ = s.call("PATCH", f"/api/v1/tenant/users/{uid}/access", {"permissions": {"records.undo": False}},
+                            headers=step_up_headers(s, "role_change", uid, password="Child@Pass12345"))
+    assert status == 200, res
+    assert res["user"]["permissions"] == {"records.edit": False, "records.undo": False}
+    assert res["user"]["effective"]["records.edit"] is False
+
+
+def test_a_manager_cannot_lift_a_narrowing_they_do_not_hold(workspace):
+    """H2: lifting a narrowing widens access, so it is a grant and needs the permission itself."""
+    tid, name, s = workspace
+    _, mgr = _new_member(s, "h2.mgr@team.example", "manager")
+    _, agt = _new_member(s, "h2.agt@team.example", "agent")
+    uid = agt["user"]["id"]
+    # the Owner narrows the agent's edit permission
+    assert s.call("PATCH", f"/api/v1/tenant/users/{uid}/access", {"permissions": {"records.edit": False}},
+                  headers=step_up_headers(s, "role_change", uid, password="Child@Pass12345"))[0] == 200
+    # the Owner's table takes records.edit away from managers
+    status, _, _ = s.call("PUT", "/api/v1/tenant/permissions", {"table": {"manager": {"records.edit": False}}},
+                          headers=step_up_headers(s, "role_change", "permissions", password="Child@Pass12345"))
+    assert status == 200
+    manager = Session()
+    manager.login("h2.mgr@team.example", PW)
+    # lifting the narrowing needs records.edit, which this manager no longer holds: refused
+    status, res, _ = manager.call("PATCH", f"/api/v1/tenant/users/{uid}/access", {"permissions": {"records.edit": True}},
+                                  headers=step_up_headers(manager, "role_change", uid, password=PW))
+    assert status == 403 and "do not have it yourself" in res["error"]["message"]
+    # a narrowing the manager may give is still allowed, and it leaves the edit narrowing in place
+    status, res, _ = manager.call("PATCH", f"/api/v1/tenant/users/{uid}/access", {"permissions": {"records.undo": False}},
+                                  headers=step_up_headers(manager, "role_change", uid, password=PW))
+    assert status == 200, res
+    assert res["user"]["permissions"] == {"records.edit": False, "records.undo": False}
+    assert res["user"]["effective"]["records.edit"] is False
+
+
+def test_an_empty_save_adds_no_undo_entry(workspace):
+    """L1: a save that changes nothing does not push a real change out of the five kept."""
+    tid, name, s = workspace
+    cid = _contact(s, "Anil")
+    assert s.call("PATCH", f"/api/v1/contacts/{cid}", {"name": "Anil K"})[0] == 200
+    for _ in range(6):
+        assert s.call("PATCH", f"/api/v1/contacts/{cid}", {})[0] == 200
+    status, body, _ = s.call("POST", f"/api/v1/contacts/{cid}/undo", {})
+    assert status == 200 and body["contact"]["name"] == "Anil"
+
+
+def test_the_undo_limit_is_five_changes(workspace):
+    """Undo depth: the sixth change drops the first from history."""
+    tid, name, s = workspace
+    cid = _contact(s, "Gita")
+    for i in range(6):
+        assert s.call("PATCH", f"/api/v1/contacts/{cid}", {"name": f"Gita {i}"})[0] == 200
+    for _ in range(5):
+        assert s.call("POST", f"/api/v1/contacts/{cid}/undo", {})[0] == 200
+    status, body, _ = s.call("POST", f"/api/v1/contacts/{cid}/undo", {})
+    assert status == 409 and body["error"]["code"] == "NOTHING_TO_UNDO"
+    assert s.call("GET", f"/api/v1/contacts/{cid}")[1]["contact"]["name"] == "Gita 0"
+
+
+def test_a_workspace_owner_cannot_reach_a_user_outside_the_workspace(owner, workspace):
+    """The Super Admin is a separate account in the root workspace. A workspace's own owner cannot
+    change it or any other workspace's user, whatever the id."""
+    tid, name, s = workspace
+    other = owner.call("GET", "/api/v1/auth/me")[1]["user"]["id"]
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{other}", {"active": False},
+                             headers=step_up_headers(s, "user_delete", other, password="Child@Pass12345"))
+    assert status == 404, body
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{other}/access", {"department": "sales"})
+    assert status == 404, body
