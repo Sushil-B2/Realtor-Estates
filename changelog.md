@@ -17,6 +17,12 @@
 - Changed: departments (Sales, Marketing, HR, Other) are labels on a sign-in, not ranks. Owner's decision,
   2026-12-07. Only the Owner changes a department.
 - Changed: a stored or signed role of `admin` (older data) is read as `manager`. Nothing in the database is rewritten.
+- Changed: partner payouts (`pay_partner`) are the Owner's alone. The mark-paid button is hidden for everyone else.
+- Added: the owner's **Team** screen has a Department column, a Permissions button per person (untick to narrow,
+  never widen past the role), a Department field on invite, and a permission-table card (manager, agent, viewer).
+  All of it calls the existing routes; the server still decides.
+- Changed: provider plan keys from the 1.42.1 form (`razorpay`, no price) are dropped on save, not carried forward.
+  No behaviour change: they were never read. Effect: one new provider plan per plan and provider after deploy.
 - Tests: `tests/test_team_permissions.py` (33), and updated expectations in six files (MFA, KMS, vertical CRM,
   channel partners, usage, payment menu) for the new rights. The partner-payout test no longer pays as a Manager.
 - Docs: `docs/01-PRD.md` sections 11.1 and 11.3; `docs/53` section 26.

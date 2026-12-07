@@ -801,6 +801,17 @@ Kept Owner-only (explicit owner checks, or `min_role="owner"`):
 Left with Manager, for the Owner to check: partner claim approval (`approve_cp`), and the four route groups
 listed above (hardening, workflow DAG, deliverability, observability).
 
-Tests: `tests/test_team_permissions.py` (33), including the SSO, OAuth and white-label refusal for a Manager.
+Owner's decision on partner payouts (2026-12-07, later in the day): `pay_partner` is the Owner's alone. The
+mark-paid button is hidden for non-owners, and the API refuses them.
+
+Team screen (web): Department column, Permissions button per person, Department on invite, and a permission-table
+card. Routes used: `PATCH /api/v1/tenant/users/{uid}/access`, `GET`/`PUT /api/v1/tenant/permissions`. The server
+decides every rule; the screen only sends the owner's choice.
+
+Provider plan keys: the 1.42.1 bare keys are dropped on save (never read). One new provider plan per plan and
+provider after deploy. See `reviews/step2-readback-2026-12-07.md`.
+
+Tests: `tests/test_team_permissions.py` (34), including the SSO, OAuth and white-label refusal for a Manager and a
+source check of the team screen. Full suite: 894 passed, 12 skipped, 3 known pre-existing failures.
 Six other files changed expectations for the new rights (MFA, KMS, vertical CRM, payment menu, channel
 partners, usage). The partner-payout test asserts that a Manager is refused. No payment is made in that test.

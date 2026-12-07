@@ -93,10 +93,15 @@ def validate_plans(rows: Any) -> tuple[list[dict[str, Any]], list[str]]:
 
 def keep_provider_ids(new_plans: list[dict[str, Any]], old_plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep each plan's provider plan ids. They are keyed by provider and price (see plan_key), so a
-    price change does not reuse an old provider plan: it simply gets a new key."""
+    price change does not reuse an old provider plan: it simply gets a new key. Keys without a price
+    (the 1.42.1 form, e.g. "razorpay") are dropped: ensure_provider_plan never reads them, and reusing
+    such a plan could bill at a price nobody checked. The cost of dropping is one new provider plan."""
     old = {p["id"]: p for p in old_plans or []}
-    return [{**p, "provider_plan_ids": dict((old.get(p["id"]) or {}).get("provider_plan_ids") or {})}
-            for p in new_plans]
+    out = []
+    for p in new_plans:
+        ids = (old.get(p["id"]) or {}).get("provider_plan_ids") or {}
+        out.append({**p, "provider_plan_ids": {k: v for k, v in ids.items() if ":" in k}})
+    return out
 
 
 def price_for(plan: dict[str, Any], discount_percent: int = 0) -> int:

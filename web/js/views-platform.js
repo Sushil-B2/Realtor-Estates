@@ -965,10 +965,14 @@ RE.views.owner = async () => {
   }
   // 1.42.0: only the Super Admin sells, suspends and bills workspaces (docs/01 section 11).
   const isSuper = !!me.super_admin;
-  const [tenant, users, audit, subs, gw, prs] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
+  const [tenant, users, audit, subs, gw, prs, perms] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
     isSuper ? api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] })) : Promise.resolve({ subaccounts: [] }),
     api('/api/v1/payment-gateway').catch(() => null),
-    isSuper ? api('/api/v1/payment-requests').catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] })]);
+    isSuper ? api('/api/v1/payment-requests').catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] }),
+    api('/api/v1/tenant/permissions').catch(() => null)]);
+  // 1.42.4: the team table and the permission-table card read these; the owner page is owner-only.
+  RE.state.teamUsers = users.users || [];
+  RE.state.permTable = perms;
   const subList = (subs && subs.subaccounts) || [];
   const flags = tenant.features || {};
   return {
@@ -995,16 +999,19 @@ RE.views.owner = async () => {
         <div class="card-head"><h2>Team</h2><span class="chip grey">${users.users.length}</span>
           <div class="right"><button class="btn sm primary" data-act="invite-user">${icon('plus')}Invite</button></div></div>
         <div class="table-wrap"><table class="data">
-          <thead><tr><th>Person</th><th>Role</th><th>Two-step sign-in</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th>Person</th><th>Role</th><th>Department</th><th>Two-step sign-in</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>${users.users.map((u) => `<tr><td><div class="cell-strong">${esc(u.name)}</div><div class="cell-sub">${esc(u.email)}</div></td>
             <td>${u.role === 'channel_partner' ? `<span class="chip grey" title="Partner accounts use the partner portal. Manage them under Marketing → Partners.">Channel partner</span>` : `<select class="input" style="min-width:130px;padding:6px 8px;font-size:13px" data-act="change-role" data-id="${esc(u.id)}" aria-label="Role for ${esc(u.name)}">
               ${['owner', 'manager', 'agent', 'viewer'].map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_WORDS[r]}</option>`).join('')}
             </select>`}</td>
+            <td>${u.role === 'channel_partner' ? '—' : `<select class="input" style="min-width:120px;padding:6px 8px;font-size:13px" data-act="change-department" data-id="${esc(u.id)}" aria-label="Department for ${esc(u.name)}">${u.department ? '' : '<option value="" disabled selected>Not set</option>'}${DEPARTMENT_OPTIONS.map(([id, label]) => `<option value="${id}" ${id === u.department ? 'selected' : ''}>${label}</option>`).join('')}</select>`}</td>
             <td>${u.mfa_enabled ? '<span class="chip green xs">on</span>' : '<span class="chip amber xs">off</span>'}</td>
             <td class="small muted">${timeAgo(u.last_login)}</td>
-            <td><button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
+            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
         </table></div>
       </div>
+
+      ${permissionTableCard(perms)}
 
       <div class="card">
         <div class="card-head"><h2>Features</h2><span class="sub">Turn parts of the app on or off</span></div>
@@ -1093,6 +1100,7 @@ RE.actions['invite-user'] = () => {
         <option value="agent">agent — works leads, no PII export</option>
         <option value="manager">manager — full PII, approves skills</option>
         <option value="viewer">viewer — read-only, masked PII</option></select></div>
+      <div class="field"><label>Department</label><select class="input" name="department"><option value="">Not set</option>${DEPARTMENT_OPTIONS.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></div>
       <div class="field"><label>Temporary password</label><input class="input" name="password" minlength="10" placeholder="Leave blank to auto-generate"></div>
     </form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="invite-user">Send invite</button>`,
@@ -1111,7 +1119,72 @@ RE.actions['form:invite-user'] = async (payload) => {
 document.addEventListener('change', (e) => {
   const sel = e.target.closest('[data-act="change-role"]');
   if (sel) RE.actions['change-role'](sel);
+  const dep = e.target.closest('[data-act="change-department"]');
+  if (dep) RE.actions['change-department'](dep);
 });
+
+// 1.42.4 team controls: department, per-person narrowing, and the owner's permission table.
+// The server is the authority; these handlers only send what the owner chose.
+const DEPARTMENT_OPTIONS = [['sales', 'Sales'], ['marketing', 'Marketing'], ['hr', 'HR'], ['other', 'Other']];
+
+function permissionTableCard(p) {
+  if (!p || !p.capabilities) return '';
+  const roles = ['manager', 'agent', 'viewer'];
+  return `<div class="card">
+    <div class="card-head"><h2>Permission table</h2><span class="sub">What each role may do in this workspace. The owner always has everything.</span></div>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Capability</th>${roles.map((r) => `<th>${esc(ROLE_WORDS[r])}</th>`).join('')}</tr></thead>
+      <tbody>${p.capabilities.map((c) => `<tr><td>${esc(c.label)}</td>${roles.map((r) => `<td><input type="checkbox" data-perm-role="${r}" data-perm-cap="${esc(c.id)}" ${p.roles && p.roles[r] && p.roles[r][c.id] ? 'checked' : ''} aria-label="${esc(ROLE_WORDS[r])}: ${esc(c.label)}"></td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <div class="card-body" style="display:flex;justify-content:flex-end"><button class="btn primary sm" data-act="save-perm-table">Save permission table</button></div>
+  </div>`;
+}
+
+RE.actions['change-department'] = async (el) => {
+  try {
+    await api('/api/v1/tenant/users/' + el.dataset.id + '/access', { method: 'PATCH', body: { department: el.value } });
+    toast('Department updated', 'ok');
+  } catch (_) {}
+  route({ force: true });
+};
+
+RE.actions['member-perms'] = (el) => {
+  const u = (RE.state.teamUsers || []).find((x) => x.id === el.dataset.id);
+  const p = RE.state.permTable;
+  if (!u || !p) return toast('Reload the page and try again.', 'bad');
+  const ceiling = (p.roles && p.roles[u.role]) || {};
+  const caps = (p.capabilities || []).filter((c) => ceiling[c.id]);
+  modal({
+    title: 'Permissions for ' + u.name,
+    body: `<p class="muted small">${esc(ROLE_WORDS[u.role] || u.role)} can do the items below. Untick an item to narrow it for this person only. Nobody gets more than their role allows.</p>
+      ${caps.length ? caps.map((c) => `<label class="row" style="gap:8px;padding:6px 0"><input type="checkbox" data-member-cap="${esc(c.id)}" ${u.permissions && u.permissions[c.id] === false ? '' : 'checked'}> ${esc(c.label)}</label>`).join('') : '<p class="muted small">This role has no adjustable items.</p>'}`,
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="save-member-perms" data-id="${esc(u.id)}">Save</button>`,
+  });
+};
+
+RE.actions['save-member-perms'] = async (el) => {
+  const permissions = {};
+  document.querySelectorAll('[data-member-cap]').forEach((box) => { permissions[box.dataset.memberCap] = box.checked; });
+  try {
+    await api('/api/v1/tenant/users/' + el.dataset.id + '/access', { method: 'PATCH', body: { permissions } });
+    closeModal();
+    toast('Permissions saved', 'ok');
+    route({ force: true });
+  } catch (_) {}
+};
+
+RE.actions['save-perm-table'] = async () => {
+  const table = {};
+  document.querySelectorAll('[data-perm-role]').forEach((box) => {
+    const r = box.dataset.permRole;
+    if (!table[r]) table[r] = {};
+    table[r][box.dataset.permCap] = box.checked;
+  });
+  try {
+    await api('/api/v1/tenant/permissions', { method: 'PUT', body: { table } });
+    toast('Permission table saved', 'ok');
+  } catch (_) {}
+  route({ force: true });
+};
 
 RE.actions['change-role'] = async (el) => {
   try {

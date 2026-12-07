@@ -101,6 +101,9 @@ def test_provider_plans_are_kept_per_price_so_a_new_price_never_reuses_an_old_pl
     kept = pb.keep_provider_ids(changed, old)[0]["provider_plan_ids"]
     # the old id is still there under its own price, and a 1499 price has no id yet
     assert pb.plan_key("razorpay", 149900) not in kept
+    # 1.42.1 stored bare provider keys; they are dropped, not carried forward, and nothing reads them
+    bare = [_plan(provider_plan_ids={"razorpay": "plan_old", pb.plan_key("razorpay", 99900): "plan_1"})]
+    assert pb.keep_provider_ids(same, bare)[0]["provider_plan_ids"] == {"razorpay:99900": "plan_1"}
 
 
 def test_razorpay_plan_is_created_once_and_then_reused():

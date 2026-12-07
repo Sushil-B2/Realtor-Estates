@@ -454,3 +454,18 @@ def test_sso_oauth_and_white_label_are_the_owners_only_for_a_manager(workspace):
     assert owner_s.call("GET", "/api/v1/sso/config")[0] == 200
     assert owner_s.call("GET", "/api/v1/oauth/apps")[0] == 200
     assert owner_s.call("GET", "/api/v1/agency/whitelabel")[0] == 200
+
+
+def test_the_team_screen_has_department_permissions_and_the_permission_table():
+    """1.42.4: the owner page offers department, per-person narrowing and the table, and never offers Admin.
+    The server enforces every rule; these checks keep the screen wired to the routes that exist."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "web" / "js"
+    plat = (root / "views-platform.js").read_text(encoding="utf-8")
+    for needle in ('data-act="change-department"', "'/access', { method: 'PATCH'",
+                   'data-act="member-perms"', "save-member-perms", 'name="department"',
+                   "'/api/v1/tenant/permissions', { method: 'PUT'", 'data-act="save-perm-table"'):
+        assert needle in plat, needle
+    assert 'value="admin"' not in plat and "option value=\"admin\"" not in plat
+    work = (root / "views-workspaces.js").read_text(encoding="utf-8")
+    assert "const pay = role === 'owner';" in work   # partner payouts are the Owner's alone
