@@ -275,10 +275,11 @@ def test_earnings_and_payouts_are_scoped_and_permissioned(partner_one, owner, ma
     won = [p for p in payouts["payouts"] if p["status"] == "pending"]
     if won:
         deal_id = won[0]["deal_id"]
-        # an agent and a partner may not pay. A manager may now (1.42.4: Admin's rights are Manager's, per the
-        # Owner's decision), but that would move money, so this test does not pay as a manager.
+        # an agent, a manager and a partner may not pay: paying a partner is the Owner's alone (1.42.4).
+        # The refusals below do not move money, so they are safe to assert.
         agent = Session(); agent.login("agent@realtorestates.app")
         assert agent.call("POST", f"/api/v1/cp/payouts/{deal_id}/pay", {"reference": "x"})[0] == 403
+        assert manager.call("POST", f"/api/v1/cp/payouts/{deal_id}/pay", {"reference": "x"})[0] == 403
         assert partner_one.call("POST", f"/api/v1/cp/payouts/{deal_id}/pay", {"reference": "x"})[0] == 403
         status, body, _ = owner.call("POST", f"/api/v1/cp/payouts/{deal_id}/pay", {"reference": "UTR-99881"})
         assert status == 200, body

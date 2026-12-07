@@ -169,7 +169,7 @@ class Ctx:
             # channel partners: approving a claim binds the firm to pay a
             # commission, so it is a manager decision; paying one is not.
             "approve_cp": r in ("owner", "manager"),
-            "pay_partner": r in ("owner", "manager"),
+            "pay_partner": r == "owner",   # money leaves the workspace: Owner only (1.42.4, Owner decision)
         }.get(action, False)
 
     # Actions a half-authenticated session may not take. Any workspace can demand
@@ -4258,8 +4258,8 @@ def cp_payouts_list(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/cp/payouts/(?P<deal_id>[\w]+)/pay")
 def cp_payout_pay(ctx: Ctx) -> dict:
-    """Mark a partner's commission on a closed deal as paid. Owner/admin only —
-    paying money is not an agent action."""
+    """Mark a partner's commission on a closed deal as paid. Owner only — paying money is not
+    an agent or manager action (Owner decision, 1.42.4)."""
     ctx.require("pay_partner")
     deal = ctx.store.get("deals", ctx.tid, ctx.params["deal_id"])
     if not deal:

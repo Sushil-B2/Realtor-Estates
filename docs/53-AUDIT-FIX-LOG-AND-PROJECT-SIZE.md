@@ -786,19 +786,21 @@ Decisions of 2026-12-07 (Owner's answers):
 
 What moved from Admin to Manager (from the code diff):
 - Capabilities: `manage_tenant` (workspace settings and the usage ledger read), `manage_users` (team directory),
-  `run_redline`, `decide_learning`, `approve_cp`, `pay_partner`, and the security envelope status.
+  `run_redline`, `decide_learning`, `approve_cp`, and the security envelope status.
 - Routes (`min_role` admin to manager): hardening status and self-test, workflow DAG, e-mail deliverability
   check, observability traces and OTLP.
 
 Kept Owner-only (explicit owner checks, or `min_role="owner"`):
 - Role changes, ownership grants, kill switch, key re-wrap, usage adjustment, payment gateway set-up, MFA reset
-  on another account.
+  on another account, and partner payouts (`pay_partner`, which moves money). Owner's decision, 2026-12-07:
+  a Manager sees the payout list but cannot mark a payout paid. The payout button is hidden for non-owners,
+  and the API refuses them.
 - Enterprise SSO config (read and write), OAuth apps (read and write), white-label settings (read). Owner's
   answer on 2026-12-07 moved these back from Manager.
 
-Left with Manager, for the Owner to check: partner payouts (`pay_partner`, which moves money, with step-up MFA
-when the workspace requires it), and the four route groups listed above.
+Left with Manager, for the Owner to check: partner claim approval (`approve_cp`), and the four route groups
+listed above (hardening, workflow DAG, deliverability, observability).
 
 Tests: `tests/test_team_permissions.py` (33), including the SSO, OAuth and white-label refusal for a Manager.
 Six other files changed expectations for the new rights (MFA, KMS, vertical CRM, payment menu, channel
-partners, usage). The partner-payout test no longer pays as a Manager.
+partners, usage). The partner-payout test asserts that a Manager is refused. No payment is made in that test.

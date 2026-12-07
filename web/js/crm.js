@@ -839,7 +839,7 @@
             <div class="hint">${esc(r.title || r.deal_id)}</div></div>
           <div class="row" style="gap:6px">
             <span class="num">${money(r.amount)}</span>
-            <button class="ghost" data-cp-pay="${esc(r.deal_id)}">mark paid</button>
+            ${S.me && S.me.user && S.me.user.role === 'owner' ? `<button class="ghost" data-cp-pay="${esc(r.deal_id)}">mark paid</button>` : ''}
           </div>
         </div>`).join('')
       : '<div class="empty">Nothing pending. Partner commission appears here when a credited deal is won.</div>';
@@ -873,7 +873,7 @@
       toast('Payout marked paid: ' + money(res.payout.amount), 'ok');
       await load();
     } catch (e) {
-      toast(e.code === 'FORBIDDEN_SCOPE' ? 'Only an owner or admin can mark a payout paid.' : e.message, 'bad');
+      toast(e.code === 'FORBIDDEN_SCOPE' ? 'Only the owner can mark a payout paid.' : e.message, 'bad');
     }
   }
 

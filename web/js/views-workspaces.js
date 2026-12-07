@@ -363,7 +363,7 @@ RE.views.partners = async () => {
   const [p,r,x] = await Promise.all([api('/api/v1/cp/partners'),api('/api/v1/cp/registrations'),api('/api/v1/cp/payouts')]);
   const role = RE.state.me?.user?.role;
   const decide = ['owner','manager'].includes(role);
-  const pay = ['owner','manager'].includes(role);
+  const pay = role === 'owner';   // money leaves the workspace: Owner only
   const claims = r.registrations || [];
   const payouts = x.payouts || [];
   return workspacePage('Partners', '',
