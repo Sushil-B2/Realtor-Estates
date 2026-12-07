@@ -587,8 +587,9 @@ first write by `_save_subaccount`, which also returns an error (500 `SAVE_FAILED
   Today the code uses one platform-wide key and one webhook secret.
 - Automatic payment capture: Razorpay payments recording the paid-until date. Until then, payments are
   recorded by hand with "Record payment".
-- The older route `POST /api/v1/tenant/suspend` (own business, 1.41.5) still exists in the API and its
-  tests still pass. The screen no longer offers it. Removing the route needs the owner's decision.
+- Removed in 1.41.10: the own-business suspend route `POST /api/v1/tenant/suspend` (1.41.5). The owner
+  decided that suspension applies to sub-accounts only. Turning a business back on
+  (`POST /api/v1/tenant/unsuspend`) stays, so an earlier suspension can still be reversed.
 
 **Tests:** `tests/test_subaccount_control.py` (15): roles, 404 for other businesses, new sub-account not
 locked, payment dates, month range, reason / typed name / confirmation, suspend and turn-back-on end to

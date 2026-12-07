@@ -1462,34 +1462,11 @@ def tenant_kill(ctx: Ctx) -> dict:
     return {"kill_switch": engage}
 
 
-@route("POST", r"/api/v1/tenant/suspend")
-def tenant_suspend(ctx: Ctx) -> dict:
-    """Owner only. Suspend the business (1.41.5, docs/53 section 16).
-
-    Members other than owners cannot sign in and lose access at once. Owners keep
-    access so the business can always reverse it. Reason required; fresh step-up.
-    """
-    ctx.require("kill_switch")                      # owner only
-    reason = ctx.body_str("reason", 240).strip()
-    if len(reason) < 10:
-        raise ApiError(400, "REASON_REQUIRED", "Write why you are suspending the business (at least 10 characters).")
-    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == ctx.tid), None)
-    if tenant is None:
-        raise ApiError(404, "NOT_FOUND", "Workspace not found.")
-    if tenant.get("suspended"):
-        raise ApiError(409, "ALREADY_SUSPENDED", "This business is already suspended.")
-    ctx.require_step_up("suspend_business", "suspend")
-    at = now()
-    ctx.store.update("tenants", ctx.tid, ctx.tid, {
-        "suspended": True, "suspended_reason": reason, "suspended_by": ctx.user.get("email", ""), "suspended_at": at,
-    })
-    ctx.audit("business.suspended", ctx.tid, {"reason": reason})
-    return {"suspended": True, "reason": reason, "suspended_at": at}
-
-
 @route("POST", r"/api/v1/tenant/unsuspend")
 def tenant_unsuspend(ctx: Ctx) -> dict:
-    """Owner only. Turn the business back on (1.41.5). Nothing is deleted by suspending."""
+    """Owner only. Turn the business back on (1.41.5). Kept so that a business suspended before
+    1.41.10 can still be turned back on. There is no route to suspend an owner's own business
+    (1.41.10): suspension applies to sub-accounts only (docs/53 section 19)."""
     ctx.require("kill_switch")                      # owner only
     tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == ctx.tid), None)
     if tenant is None:

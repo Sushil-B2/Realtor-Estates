@@ -113,22 +113,25 @@ After **15 days** in the bin the lead is removed for good and cannot be restored
 
 ---
 
-## Journey 7b: Suspend the business (owner only)
+## Journey 7b: Stop a sub-account that has not paid (owner only)
 
-Use this only in an emergency, for example if an account is being misused. Team members other
-than owners cannot sign in while the business is suspended.
+Use this when a partner, broker or builder that you provide the CRM to has not paid. Their team
+cannot use the CRM while it is stopped. Your own business is not affected.
 
-1. Click **Settings**, then **Team & billing**. This is the **Owner controls** page.
-2. The card **Suspend <business name>** lists the people who will be signed out, and how many
-   owners keep access.
-3. Press **Suspend <business name>…**. In the box that opens:
-   - write why (at least 10 characters),
-   - type the business name exactly as shown, to confirm,
-   - press **Suspend <business name>**, then confirm it is you (password or authenticator code).
+1. Click **Settings**, then **Team & billing**.
+2. Find the list **Sub-accounts you provide the CRM to**.
+3. Read the status of each sub-account:
+   - **Paid**: nothing to do.
+   - **Payment late: 7-day grace**: their team can still work. Ask them to pay.
+   - **Locked: payment over 7 days late**: their team cannot sign in. After you get the money,
+     press **Record payment (+1 month)**.
+   - **No payment date yet**: press **Record payment (+1 month)** to set the date.
+4. To stop a sub-account for another reason, press **Suspend…**. In the box that opens, write why
+   (at least 10 characters), type the sub-account's name exactly, and press **Suspend**. Then confirm
+   it is you (password or authenticator code).
+5. To turn it back on, press **Turn back on**, and confirm it is you.
 
-Everyone except owners is signed out straight away. Owners keep access.
-To turn it back on: open **Owner controls**, press **Turn <business name> back on**, and confirm
-it is you. Nothing is deleted.
+Nothing is deleted when a sub-account is stopped or locked. Its information stays safe.
 
 ---
 

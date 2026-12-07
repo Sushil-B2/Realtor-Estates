@@ -1,3 +1,11 @@
+## 1.41.10 — 2026-12-06 (Owner's own business can no longer be suspended)
+
+- Removed: `POST /api/v1/tenant/suspend`. Suspension applies to sub-accounts only, as the owner decided.
+- Kept: `POST /api/v1/tenant/unsuspend`, so a business suspended before this version can still be turned on.
+- User guide: Journey 7b rewritten for sub-accounts, in plain steps.
+- Tests: `tests/test_business_suspend.py` now checks that the route is gone (404 for everyone),
+  that turning on needs the owner, and that the screen has no own-business suspend button.
+
 ## 1.41.9 — 2026-12-06 (Sub-accounts: suspend for non-payment, 7-day grace)
 
 - New: Team & billing lists the sub-accounts you provide the CRM to. Record a payment (+1 month), suspend
@@ -8,7 +16,7 @@
   request check the lock. `GET /api/v1/agency/subaccounts` returns billing and lock fields.
 - Fix: suspend and payment writes to a sub-account did nothing and still reported success (sub-account
   records had no `tenant_id`). New records get it; old ones are healed on first write; a failed save now errors.
-- Removed: the own-business suspend card from Team & billing. The old API route is still present (see docs/53 §19).
+- Removed: the own-business suspend card from Team & billing (the route goes in 1.41.10).
 - Not yet: per-business Razorpay keys and automatic payment capture.
 - Tests: `tests/test_subaccount_control.py` (15). Updated `tests/test_business_suspend.py`, `tests/test_stepup.py`.
 - Design and open items: `docs/53` section 19.
