@@ -25,7 +25,18 @@ GRACE_DAYS = 7
 MONTH_DAYS = 30
 
 
+def complimentary_active(t: dict[str, Any], at: int) -> bool:
+    """Free access granted by the Super Admin (1.42.2). `until` 0 means no end date."""
+    c = t.get("complimentary") or {}
+    if not c.get("granted"):
+        return False
+    until = int(c.get("until") or 0)
+    return until == 0 or at < until
+
+
 def billing_state(t: dict[str, Any], at: int) -> str:
+    if complimentary_active(t, at):
+        return "complimentary"
     paid = int(t.get("billing_paid_until") or 0)
     if not paid:
         return "not_set"

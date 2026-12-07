@@ -723,3 +723,36 @@ forge the Super Admin flag.
 **Tests:** `tests/test_platform_billing.py` (19): plan checks, provider plan and subscription calls through a
 fake transport, webhook message reading, renewal, duplicate, amount mismatch, link attachment, and the
 Super Admin-only routes.
+
+## 23. Free access, discounts and a customer payment menu (version 1.42.2) — build step 2 extension
+
+- Free access: `complimentary = {granted, until}`. `until` 0 means no end date. `billing_state` returns
+  `complimentary` first, so the overdue lock does not apply. A manual suspension still blocks.
+- Discounts: `billing_discount = {percent, reason}`, 1 to 99, indefinite. The charge is `price_for(plan, pct)`
+  (rounded half up). An existing automatic renewal keeps its old price; the response says when a restart is needed.
+- Routes (Super Admin only; typed exact workspace name; reason of at least 10 characters): complimentary grant,
+  complimentary end, discount set, discount end.
+- Payment menu: `tenants.payment_methods` holds extra providers. `_connected_methods` lists the main provider
+  first. `_pay_options` gives one link per provider and a `skipped` list for failures. Setup routes:
+  `PUT /api/v1/payment-methods/{provider}`, disconnect, and `POST /api/v1/payment-menu`. All require the Owner.
+- Decision (2026-12-07): only the workspace Owner sets up a payment gateway, for every provider. Admin and Manager
+  are refused (403). This settles the earlier conflict in `docs/01-PRD.md` section 11.
+- Known gap: `provider_plan_ids` keys changed from `provider` to `provider:price`. Plan ids saved under the old
+  keys are not read, so the next start may create a new provider plan. Not migrated yet.
+- PayPal is not in this build.
+- Tests: `tests/test_payment_menu.py`, `tests/test_platform_billing.py` (Parts C and D), `tests/test_payment_gateways.py`.
+
+## 24. Team roles and the permission table (version 1.42.3) — build step 3
+
+- Module `app/permissions.py`: capabilities, `ROLE_DEFAULTS`, `ceiling` (the Owner's table, per role), `effective`
+  (ceiling narrowed by the member's own settings), `allowed`, `clean_table`, `clean_member`, `may_customise`.
+- Routes: `GET` and `PUT /api/v1/tenant/permissions` (Owner only; step-up `role_change`);
+  `PATCH /api/v1/tenant/users/{uid}/access` (`team.customise`; step-up `role_change` when permissions change).
+  `POST /api/v1/tenant/users` (invite) now needs `team.create` and accepts a department and settings. `team.create`
+  and `team.customise` are on the MFA-sensitive list, as `manage_users` was.
+- Rules: the Owner is never restricted. Nobody changes their own settings except the Owner. Only a higher rank can
+  change a member, and only someone holding a permission can grant it. A manager cannot create an Admin.
+- Undo: `_history` on each contact, last five changes, with prior values and deal stages. Erasure clears it.
+- Admin may delete and restore leads (PRD section 11.1). Lead delete still needs the typed word and step-up `lead_delete`.
+- Known gap: the undo depth of five and the `may_customise` rules are the first design; the Owner has not yet reviewed them.
+- Tests: `tests/test_team_permissions.py` (23).

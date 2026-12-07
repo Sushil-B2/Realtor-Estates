@@ -93,47 +93,48 @@ def test_plans_are_checked_in_plain_words():
     assert len(plans) == 1 and "same name and cycle" in problems[0]
 
 
-def test_a_changed_price_drops_the_provider_plan_but_an_unchanged_one_keeps_it():
-    old = [_plan(provider_plan_ids={"razorpay": "plan_1"})]
+def test_provider_plans_are_kept_per_price_so_a_new_price_never_reuses_an_old_plan():
+    old = [_plan(provider_plan_ids={pb.plan_key("razorpay", 99900): "plan_1"})]
     same, _ = pb.validate_plans([{"name": "Pro", "cycle": "monthly", "amount": "999"}])
-    kept = pb.keep_provider_ids(same, old)
-    assert kept[0]["provider_plan_ids"] == {"razorpay": "plan_1"}
+    assert pb.keep_provider_ids(same, old)[0]["provider_plan_ids"] == {"razorpay:99900": "plan_1"}
     changed, _ = pb.validate_plans([{"name": "Pro", "cycle": "monthly", "amount": "1499"}])
-    assert pb.keep_provider_ids(changed, old)[0]["provider_plan_ids"] == {}
+    kept = pb.keep_provider_ids(changed, old)[0]["provider_plan_ids"]
+    # the old id is still there under its own price, and a 1499 price has no id yet
+    assert pb.plan_key("razorpay", 149900) not in kept
 
 
 def test_razorpay_plan_is_created_once_and_then_reused():
     t = FakeTransport((200, b'{"id":"plan_9"}'))
     plan = _plan()
-    assert pb.ensure_provider_plan("razorpay", RZ_CFG, plan, transport=t) == "plan_9"
+    assert pb.ensure_provider_plan("razorpay", RZ_CFG, plan, 99900, transport=t) == "plan_9"
     method, url, headers, data = t.calls[0]
     body = json.loads(data)
     assert method == "POST" and url == "https://api.razorpay.com/v1/plans"
     assert body["period"] == "monthly" and body["item"]["amount"] == 99900
     assert headers["Authorization"].startswith("Basic ")
     # the caller stores the id on the plan; a second call makes no provider request
-    plan["provider_plan_ids"] = {"razorpay": "plan_9"}
-    assert pb.ensure_provider_plan("razorpay", RZ_CFG, plan, transport=t) == "plan_9"
+    plan["provider_plan_ids"] = {pb.plan_key("razorpay", 99900): "plan_9"}
+    assert pb.ensure_provider_plan("razorpay", RZ_CFG, plan, 99900, transport=t) == "plan_9"
     assert len(t.calls) == 1
 
 
 def test_a_provider_refusal_becomes_a_plain_message():
     t = FakeTransport((400, b'{"error":{"description":"Amount is too small"}}'))
     with pytest.raises(pg.GatewayError) as exc:
-        pb.ensure_provider_plan("razorpay", RZ_CFG, _plan(), transport=t)
+        pb.ensure_provider_plan("razorpay", RZ_CFG, _plan(), 99900, transport=t)
     assert exc.value.status == 502 and "Amount is too small" in exc.value.message
 
 
 def test_stripe_plan_is_a_recurring_price():
     t = FakeTransport((200, b'{"id":"price_1"}'))
-    assert pb.ensure_provider_plan("stripe", ST_CFG, _plan(cycle="annual", amount=999900), transport=t) == "price_1"
+    assert pb.ensure_provider_plan("stripe", ST_CFG, _plan(cycle="annual", amount=999900), 999900, transport=t) == "price_1"
     form = t.calls[0][3].decode()
     assert "recurring%5Binterval%5D=year" in form and "unit_amount=999900" in form
 
 
 def test_providers_without_automatic_renewal_refuse_plainly():
     with pytest.raises(pg.GatewayError) as exc:
-        pb.ensure_provider_plan("phonepe", {}, _plan(), transport=FakeTransport())
+        pb.ensure_provider_plan("phonepe", {}, _plan(), 99900, transport=FakeTransport())
     assert exc.value.code == "AUTO_RENEW_UNAVAILABLE" and "renewal link" in exc.value.message
     with pytest.raises(pg.GatewayError):
         pb.start_mandate("custom", {}, _plan(), "x", workspace_id="w1", transport=FakeTransport())
@@ -288,3 +289,105 @@ def test_starting_billing_needs_a_plan_and_a_payment_provider(owner, plan_saved)
     status, body, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/billing",
                                  {"mode": "link", "plan_id": "no-such-plan"})
     assert status == 422 and "Choose a plan" in body["error"]["message"]
+
+
+# ============================================================ Part C: free access and discounts (1.42.2)
+
+def test_a_discount_is_a_rounded_percentage_of_the_plan_price():
+    plan = _plan(amount=99900)
+    assert pb.price_for(plan, 0) == 99900
+    assert pb.price_for(plan, 10) == 89910
+    assert pb.price_for(plan, 99) == 999
+    assert pb.price_for({"amount_minor": 1}, 50) == 1  # rounds half up: 0.5 -> 1
+    assert pb.price_for(plan, 500) == 999  # capped at 99 percent off, never free
+
+
+def test_a_discounted_renewal_must_match_the_discounted_price():
+    st = FakeStore()
+    st.db["tenants"][1]["billing_discount"] = {"percent": 10}
+    full = {"kind": "renewal", "event_id": "evt_full", "sub": "sub_1", "paid": True,
+            "amount_minor": 99900, "currency": "INR"}
+    assert pb.apply_event(st, "root", full, NOW)["outcome"] == "needs_review"
+    disc = {**full, "event_id": "evt_disc", "amount_minor": 89910}
+    assert pb.apply_event(st, "root", disc, NOW)["outcome"] == "applied"
+
+
+def test_complimentary_access_lifts_the_overdue_lock_and_expires_on_its_own():
+    ws = {"id": "w1", "parent_agency_tenant_id": "root", "billing_paid_until": NOW - 90 * DAY}
+    assert sc.block_reason(ws, "agent", NOW) == "BILLING_OVERDUE"
+    ws["complimentary"] = {"granted": True, "until": 0}           # no end date
+    assert sc.billing_state(ws, NOW) == "complimentary"
+    assert sc.block_reason(ws, "agent", NOW + 3650 * DAY) is None
+    ws["complimentary"] = {"granted": True, "until": NOW + 5 * DAY}  # ends in five days
+    assert sc.block_reason(ws, "agent", NOW) is None
+    assert sc.block_reason(ws, "agent", NOW + 6 * DAY) == "BILLING_OVERDUE"
+
+
+def test_a_manual_suspension_still_stops_a_complimentary_workspace():
+    ws = {"id": "w1", "parent_agency_tenant_id": "root", "suspended": True,
+          "complimentary": {"granted": True, "until": 0}}
+    assert sc.block_reason(ws, "owner", NOW) == "BUSINESS_SUSPENDED"
+
+
+# ---- Part D: live routes, Super Admin only, typed confirmation
+
+@pytest.fixture()
+def child(owner):
+    tid, name, _ = _provision(owner)
+    return tid, name
+
+
+def test_only_the_super_admin_grants_free_access_or_discounts(other_tenant, child):
+    tid, name = child
+    for path, body in (("complimentary", {"confirm": name, "reason": "Partner pilot, no fee"}),
+                       ("discount", {"confirm": name, "percent": 10, "reason": "Partner pilot, no fee"})):
+        status, res, _ = other_tenant.call("POST", f"/api/v1/agency/subaccounts/{tid}/{path}", body)
+        assert status == 403 and res["error"]["code"] == "SUPER_ADMIN_REQUIRED", path
+
+
+def test_free_access_needs_the_exact_workspace_name_and_a_reason(owner, child):
+    tid, name = child
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary",
+                                {"confirm": "wrong", "reason": "Partner pilot, no fee"})
+    assert status == 400 and res["error"]["code"] == "CONFIRM_REQUIRED"
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary",
+                                {"confirm": name, "reason": "short"})
+    assert status == 422 and res["error"]["code"] == "VALIDATION_FAILED"
+
+
+def test_free_access_for_an_undefined_period_then_ended(owner, child):
+    tid, name = child
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary",
+                                {"confirm": name, "reason": "Partner pilot, no fee"})
+    assert status == 200 and res["complimentary"]["active"] is True and res["complimentary"]["until"] == 0
+    billing = owner.call("GET", f"/api/v1/agency/subaccounts/{tid}/billing")[1]["billing"]
+    assert billing["state"] == "complimentary" and billing["complimentary"]["active"] is True
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary/end", {"confirm": name})
+    assert status == 200
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary/end", {"confirm": name})
+    assert status == 409 and res["error"]["code"] == "NOT_COMPLIMENTARY"
+
+
+def test_free_access_for_a_set_number_of_days_is_limited(owner, child):
+    tid, name = child
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary",
+                                {"confirm": name, "reason": "Partner pilot, no fee", "days": 30})
+    assert status == 200 and res["complimentary"]["until"] > 0
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/complimentary",
+                                {"confirm": name, "reason": "Partner pilot, no fee", "days": 99999})
+    assert status == 422
+
+
+def test_a_discount_is_one_to_ninety_nine_percent_and_can_be_ended(owner, child):
+    tid, name = child
+    for bad in (0, 100, "lots"):
+        status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/discount",
+                                    {"confirm": name, "reason": "Partner pilot, no fee", "percent": bad})
+        assert status == 422, bad
+    status, res, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/discount",
+                                {"confirm": name, "reason": "Partner pilot, no fee", "percent": 20})
+    assert status == 200 and res["discount"]["percent"] == 20 and res["restart_needed"] is False
+    billing = owner.call("GET", f"/api/v1/agency/subaccounts/{tid}/billing")[1]["billing"]
+    assert billing["discount"]["percent"] == 20
+    status, _, _ = owner.call("POST", f"/api/v1/agency/subaccounts/{tid}/discount/end", {"confirm": name})
+    assert status == 200

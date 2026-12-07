@@ -49,7 +49,7 @@ def _fake(status: int, body: dict):
     return transport, calls
 
 
-def test_catalogue_names_four_providers_and_never_carries_a_secret():
+def test_catalogue_names_the_providers_and_never_carries_a_secret():
     cat = pg.catalogue()
     assert [p["id"] for p in cat] == ["razorpay", "stripe", "phonepe", "custom"]
     text = json.dumps(cat)

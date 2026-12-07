@@ -256,7 +256,7 @@ Requirement IDs are referenced by tests and by `changelog.md`.
 
 ---
 
-## 11. Addendum: platform hierarchy, billing, BYOK and AI roles (added 2026-11-17)
+## 11. Addendum: platform hierarchy, billing, BYOK and AI roles (added 2026-12-07)
 
 *Added without changing sections 1 to 10. Sections 1 to 10 still apply, except where this addendum
 states otherwise (the "sub-account" wording in `docs/53` section 19 and the owner suspend rules in

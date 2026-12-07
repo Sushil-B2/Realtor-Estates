@@ -1,3 +1,34 @@
+## 1.42.3 — 2026-12-07 (Team roles and permission table)
+
+- New: a permission table the Owner edits. Each role's ceiling is set there; the Owner is never restricted.
+- New: capabilities `records.edit`, `records.delete`, `records.restore`, `records.undo`, `team.create`, `team.customise`.
+  Defaults: Admin and Manager hold all six (PRD section 11.1); Agent edits and undoes; Viewer holds none.
+- New: a member's own settings (`/api/v1/tenant/users/{uid}/access`) can only narrow the role's ceiling.
+  Nobody changes their own settings except the Owner. A manager cannot change a peer or a superior, or grant
+  what they do not hold. Changes need step-up `role_change`.
+- New: create a sign-in with a department (sales, marketing, hr or other) and its settings.
+- New: `POST /api/v1/contacts/{cid}/undo` puts back the last change to a lead or contact. The last five
+  changes are kept, with the deal stages they moved. Undo is itself a change and can be undone.
+- Changed: Admin may delete and restore leads, as PRD section 11.1 says. Before, only Owner and Manager could.
+- Changed: erasing a contact also clears its undo history, so no old personal values remain (DPDP section 8(5)).
+- Tests: `tests/test_team_permissions.py` (23), plus `tests/test_lead_delete.py` header corrected.
+- Docs: `docs/53` section 24, counts refreshed.
+
+## 1.42.2 — 2026-12-07 (Free access, discounts, and a payment menu for customers)
+
+- New: the Super Admin grants a workspace free access, for a set number of days or with no end date, and ends it.
+  Free access bypasses the overdue lock. A manual suspension still blocks.
+- New: the Super Admin sets an indefinite discount of 1 to 99 percent off a plan. An existing automatic renewal
+  keeps its old price until it is restarted.
+- New: several payment providers per business. The main provider is listed first; each extra provider has its
+  own setup and its own webhook address. Setup is for the Owner only, for every provider.
+- New: a customer sees a payment menu with one link per connected provider. A provider that fails is listed as
+  skipped and the others still work.
+- Not in this build: PayPal (its endpoints are still to be checked against PayPal's documentation).
+- Tests: `tests/test_payment_menu.py` (12), `tests/test_platform_billing.py` (Parts C and D added),
+  `tests/test_payment_gateways.py` (provider lists updated).
+- Docs: `docs/53` section 23, counts refreshed.
+
 ## 1.42.1 — 2026-12-07 (Super Admin billing: automatic renewal or renewal link)
 
 - New: billing plans (monthly or annual, in INR, USD, EUR or GBP), saved by the Super Admin only.

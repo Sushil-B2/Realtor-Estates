@@ -92,15 +92,21 @@ def validate_plans(rows: Any) -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def keep_provider_ids(new_plans: list[dict[str, Any]], old_plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Carry each provider's plan id over when the price is unchanged. Providers do not let a plan's
-    amount be edited, so a price change needs a new provider plan."""
+    """Keep each plan's provider plan ids. They are keyed by provider and price (see plan_key), so a
+    price change does not reuse an old provider plan: it simply gets a new key."""
     old = {p["id"]: p for p in old_plans or []}
-    out = []
-    for p in new_plans:
-        prev = old.get(p["id"])
-        same = bool(prev) and prev.get("amount_minor") == p["amount_minor"] and prev.get("currency") == p["currency"]
-        out.append({**p, "provider_plan_ids": dict(prev.get("provider_plan_ids") or {}) if same else {}})
-    return out
+    return [{**p, "provider_plan_ids": dict((old.get(p["id"]) or {}).get("provider_plan_ids") or {})}
+            for p in new_plans]
+
+
+def price_for(plan: dict[str, Any], discount_percent: int = 0) -> int:
+    """The price in minor units after an indefinite discount (1.42.2). Rounded half up."""
+    pct = max(0, min(99, int(discount_percent or 0)))
+    return (int(plan["amount_minor"]) * (100 - pct) + 50) // 100
+
+
+def plan_key(provider: str, price_minor: int) -> str:
+    return f"{provider}:{int(price_minor)}"
 
 
 # ---------------------------------------------------------------- provider calls
@@ -109,17 +115,18 @@ def _basic(cfg: dict[str, str]) -> str:
     return base64.b64encode(f"{cfg['key_id']}:{cfg['key_secret']}".encode()).decode()
 
 
-def ensure_provider_plan(provider: str, cfg: dict[str, str], plan: dict[str, Any],
+def ensure_provider_plan(provider: str, cfg: dict[str, str], plan: dict[str, Any], price_minor: int,
                          transport: pg.Transport = pg.default_transport) -> str:
-    """Return the provider's plan id, creating it once. The caller stores it on the plan."""
+    """Return the provider's plan id for this price, creating it once. The caller stores it on the plan
+    under plan_key(provider, price_minor)."""
     if provider not in AUTO_RENEW:
         raise pg.GatewayError(409, "AUTO_RENEW_UNAVAILABLE", UNAVAILABLE)
-    existing = (plan.get("provider_plan_ids") or {}).get(provider)
+    existing = (plan.get("provider_plan_ids") or {}).get(plan_key(provider, price_minor))
     if existing:
         return str(existing)
     if provider == "razorpay":
         body = {"period": "monthly" if plan["cycle"] == "monthly" else "yearly", "interval": 1,
-                "item": {"name": plan["name"][:60], "amount": plan["amount_minor"],
+                "item": {"name": plan["name"][:60], "amount": int(price_minor),
                          "currency": plan["currency"], "description": plan["name"][:200]},
                 "notes": {"plan": plan["id"]}}
         status, raw = transport("POST", "https://api.razorpay.com/v1/plans",
@@ -129,7 +136,7 @@ def ensure_provider_plan(provider: str, cfg: dict[str, str], plan: dict[str, Any
         if not out.get("id"):
             raise pg.GatewayError(502, "PAYMENT_PROVIDER_ERROR", "Razorpay did not return a plan id.")
         return str(out["id"])
-    form = [("unit_amount", str(plan["amount_minor"])), ("currency", plan["currency"].lower()),
+    form = [("unit_amount", str(int(price_minor))), ("currency", plan["currency"].lower()),
             ("recurring[interval]", "month" if plan["cycle"] == "monthly" else "year"),
             ("product_data[name]", plan["name"][:250])]
     status, raw = transport("POST", "https://api.stripe.com/v1/prices",
@@ -303,7 +310,8 @@ def apply_event(store, root_tid: str, ev: dict[str, Any], now: int) -> dict[str,
     if plan is None:
         _record(store, root_tid, ws, ev, 0, "needs_review", "The plan for this workspace no longer exists.")
         return {"ok": True, "outcome": "needs_review", "reason": "plan_missing"}
-    if int(ev.get("amount_minor") or 0) != plan["amount_minor"] or ev.get("currency") != plan["currency"]:
+    expected = price_for(plan, (ws.get("billing_discount") or {}).get("percent", 0))
+    if int(ev.get("amount_minor") or 0) != expected or ev.get("currency") != plan["currency"]:
         note = "The amount paid does not match the plan. Check the payment in your provider."
         _record(store, root_tid, ws, ev, plan["months"], "needs_review", note)
         return {"ok": True, "outcome": "needs_review", "reason": note}

@@ -48,6 +48,7 @@ from . import stepup
 from . import payment_gateways as pg_mod
 from . import platform_admin as pa_mod
 from . import platform_billing as pb_mod
+from . import permissions as perm_mod
 from .stepup import SPENT
 from . import audit_retention as aud_ret
 from . import meters as ut
@@ -151,6 +152,11 @@ class Ctx:
 
     def can(self, action: str) -> bool:
         r = self.role
+        # 1.42.3: named capabilities come from the workspace's permission table (app/permissions.py).
+        if action in perm_mod.CAPABILITIES:
+            return perm_mod.allowed(self.tenant, {**(self.user or {}), "role": r}, action)
+        if action == "delete_lead":
+            return perm_mod.allowed(self.tenant, {**(self.user or {}), "role": r}, "records.delete")
         return {
             "pii:read": r in ("owner", "admin", "manager"),
             "write": r in ("owner", "admin", "manager", "agent"),
@@ -159,9 +165,6 @@ class Ctx:
             "decide_learning": r in ("owner", "admin", "manager"),
             "run_redline": r in ("owner", "admin"),
             "kill_switch": r == "owner",
-            # Deleting a lead moves it out of the pipeline. Owner and manager only
-            # (the admin role is deliberately not included).
-            "delete_lead": r in ("owner", "manager"),
             # channel partners: approving a claim binds the firm to pay a
             # commission, so it is a manager decision; paying one is not.
             "approve_cp": r in ("owner", "admin", "manager"),
@@ -177,7 +180,7 @@ class Ctx:
     # switch that turns it off, which is the same self-lockout this file spends
     # docs/27 warning about. Identity, money and the kill switch are gated; a
     # quiet-hours setting is not.
-    MFA_SENSITIVE = ("manage_users", "kill_switch", "pay_partner", "approve_cp")
+    MFA_SENSITIVE = ("manage_users", "team.create", "team.customise", "kill_switch", "pay_partner", "approve_cp")
 
     def require_step_up(self, action: str, target: str = "") -> dict:
         """Demand a fresh confirmation for one dangerous action, and spend it.
@@ -1506,6 +1509,9 @@ def tenant_users(ctx: Ctx) -> dict:
                 "mfa_asked": bool(u.get("mfa_enabled")),
                 "last_login": u.get("last_login"),
                 "created_at": u.get("created_at"),
+                "department": u.get("department") or "",
+                "permissions": dict(u.get("permissions") or {}),
+                "effective": perm_mod.effective(ctx.tenant, u),
             }
             for u in rows
         ]
@@ -1514,16 +1520,31 @@ def tenant_users(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/tenant/users")
 def tenant_invite(ctx: Ctx) -> dict:
-    ctx.require("manage_users")
+    ctx.require("team.create")
     email = ctx.body_str("email", 254, required=True).lower()
     role = ctx.body_str("role", 20) or "agent"
     name = ctx.body_str("name", 80) or email.split("@")[0]
+    department = ctx.body_str("department", 20)
+    if department and department not in perm_mod.DEPARTMENTS:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a department: sales, marketing, hr or other.")
+    own_perms: dict = {}
+    if "permissions" in (ctx.body or {}):
+        own_perms, problems = perm_mod.clean_member(ctx.body.get("permissions"))
+        if problems:
+            raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
     # `channel_partner` is deliberately not invit-able here: a partner is created
     # through /cp/partners so it carries a firm, a commission rate and a
     # protection window. A bare partner seat with none of those is a bug waiting
     # to happen at payout time.
     if role not in ("admin", "manager", "agent", "viewer"):
         raise ApiError(400, "VALIDATION_FAILED", "Role must be admin, manager, agent or viewer.")
+    if ctx.role != "owner" and perm_mod.RANK[role] > perm_mod.RANK.get(ctx.role, 0):
+        raise ApiError(403, "FORBIDDEN_SCOPE", "You can only create sign-ins at your own role or below it.")
+    if own_perms:
+        why = perm_mod.may_customise(ctx.tenant, {**ctx.user, "role": ctx.role},
+                                     {"id": "", "role": role}, own_perms)
+        if why:
+            raise ApiError(403, "FORBIDDEN_SCOPE", why)
     if not sec.valid_email(email):
         raise ApiError(400, "VALIDATION_FAILED", "Invalid email.")
     if any(u["email"] == email for u in ctx.store.db["users"]):
@@ -1541,17 +1562,102 @@ def tenant_invite(ctx: Ctx) -> dict:
             "mfa_enabled": False,
             "failed_attempts": 0,
             "invited_by": ctx.user["id"],
+            "department": department,
+            "permissions": own_perms,
         },
         prefix="usr",
     )
-    ctx.audit("user.invited", u["id"], {"email": email, "role": role})
+    ctx.audit("user.invited", u["id"], {"email": email, "role": role, "department": department,
+                                        "permissions": sorted(own_perms)})
     return {"user": {"id": u["id"], "email": email, "role": role, "temp_password": temp if not ctx.body.get("password") else None}}
+
+
+@route("PATCH", r"/api/v1/tenant/users/(?P<uid>[\w]+)/access")
+def tenant_user_access(ctx: Ctx) -> dict:
+    """A member's department and own permission settings (team.customise, step-up role_change).
+
+    Settings can only narrow the role's ceiling; the rules for who may change whom live in
+    app/permissions.py (may_customise). Settings are read from the user record on every request,
+    so a change takes effect at once without ending the session.
+    """
+    ctx.require("team.customise")
+    uid = ctx.params["uid"]
+    body = ctx.body or {}
+    if set(body) - {"permissions", "department"}:
+        raise ApiError(422, "VALIDATION_FAILED", "Send only permissions or department in this request.")
+    target = ctx.store.get("users", ctx.tid, uid)
+    if not target:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    patch: dict = {}
+    if "department" in body:
+        dept = sec.clean(body.get("department") or "", 20)
+        if dept and dept not in perm_mod.DEPARTMENTS:
+            raise ApiError(422, "VALIDATION_FAILED", "Choose a department: sales, marketing, hr or other.")
+        patch["department"] = dept
+    if "permissions" in body:
+        wants, problems = perm_mod.clean_member(body.get("permissions"))
+        if problems:
+            raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
+        if target.get("role") == "owner" and ctx.role != "owner":
+            raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can change the owner account.")
+        why = perm_mod.may_customise(ctx.tenant, {**ctx.user, "role": ctx.role}, target, wants)
+        if why:
+            raise ApiError(403, "FORBIDDEN_SCOPE", why)
+        ctx.require_step_up("role_change", uid)
+        patch["permissions"] = wants
+    saved = ctx.store.update("users", ctx.tid, uid, patch)
+    if saved is None:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    ctx.audit("user.customised", uid, {"fields": sorted(patch), "permissions": sorted(patch.get("permissions", {}))})
+    return {"ok": True, "user": {"id": uid, "department": saved.get("department") or "",
+                                 "permissions": dict(saved.get("permissions") or {}),
+                                 "effective": perm_mod.effective(ctx.tenant, saved)}}
+
+
+def _owner_only(ctx: Ctx) -> None:
+    if ctx.role != "owner":
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only the owner sets the permission table.")
+
+
+@route("GET", r"/api/v1/tenant/permissions", min_role="owner")
+def tenant_permissions_get(ctx: Ctx) -> dict:
+    _owner_only(ctx)
+    return {
+        "capabilities": [{"id": k, "label": v} for k, v in perm_mod.CAPABILITIES.items()],
+        "roles": {r: perm_mod.ceiling(ctx.tenant, r) for r in perm_mod.ROLES},
+        "defaults": {r: dict(perm_mod.ROLE_DEFAULTS[r]) for r in perm_mod.ROLES},
+        "departments": [{"id": d, "label": perm_mod.DEPARTMENT_LABELS[d]} for d in perm_mod.DEPARTMENTS],
+    }
+
+
+@route("PUT", r"/api/v1/tenant/permissions", min_role="owner")
+def tenant_permissions_save(ctx: Ctx) -> dict:
+    ctx.require("team.customise")
+    _owner_only(ctx)
+    table, problems = perm_mod.clean_table((ctx.body or {}).get("table"))
+    if problems:
+        raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
+    if not table:
+        raise ApiError(422, "VALIDATION_FAILED", "Send the roles to change.")
+    ctx.require_step_up("role_change", "permissions")
+    merged = {r: dict(v) for r, v in (ctx.tenant.get("permission_table") or {}).items()}
+    for role, caps in table.items():
+        merged[role] = {**merged.get(role, {}), **caps}
+    if ctx.store.update("tenants", ctx.tid, ctx.tid, {"permission_table": merged, "tenant_id": ctx.tid}) is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not save the permission table. Try again.")
+    ctx.audit("tenant.permissions.saved", ctx.tid, {"roles": sorted(table)})
+    return {"ok": True, "roles": {r: perm_mod.ceiling({**ctx.tenant, "permission_table": merged}, r)
+                                  for r in perm_mod.ROLES}}
 
 
 @route("PATCH", r"/api/v1/tenant/users/(?P<uid>[\w]+)")
 def tenant_user_patch(ctx: Ctx) -> dict:
-    ctx.require("manage_users")
     uid = ctx.params["uid"]
+    if {"permissions", "department"} & set(ctx.body or {}):
+        # Settings and department have their own route, so their rules are never mixed with role changes.
+        raise ApiError(422, "VALIDATION_FAILED",
+                       "Change permissions or department at /api/v1/tenant/users/{uid}/access.")
+    ctx.require("manage_users")
     # Sensitive identity changes require distinct confirmations targeted at this
     # user id. Ungated work stays small: a rename, a phone number, an avatar.
     if ctx.body.get("mfa_reset") is True:
@@ -1914,7 +2020,7 @@ def contacts_get(ctx: Ctx) -> dict:
 
 @route("PATCH", r"/api/v1/contacts/(?P<cid>[\w]+)")
 def contacts_patch(ctx: Ctx) -> dict:
-    ctx.require("write")
+    ctx.require("records.edit")
     cid = ctx.params["cid"]
     c = ctx.store.get("contacts", ctx.tid, cid)
     if not c:
@@ -1932,12 +2038,43 @@ def contacts_patch(ctx: Ctx) -> dict:
         patch["phone_hash"] = sec.blind_index(ph, tenant_id=ctx.tid)
     patch = {k: (sec.clean(v, 200) if isinstance(v, str) else v) for k, v in patch.items()}
     patch["last_activity_at"] = now()
+    changed = [k for k in patch if k != "last_activity_at"]
+    # Undo history (1.42.3): the values this save replaces, and the deal stages a stage change moves.
+    # The last five changes are kept, and erasure clears them.
+    prev_stages = {d["id"]: d.get("stage") for d in ctx.store.all("deals", ctx.tid)
+                   if d.get("contact_id") == cid} if "stage" in patch else {}
+    snap = {"at": now(), "by": ctx.user.get("email", ""), "before": {k: c.get(k) for k in changed},
+            "deal_stages": prev_stages}
+    patch["_history"] = [*(c.get("_history") or [])[-4:], snap]
     updated = ctx.store.update("contacts", ctx.tid, cid, patch)
     if "stage" in patch:
         for d in ctx.store.all("deals", ctx.tid):
             if d.get("contact_id") == cid:
                 ctx.store.update("deals", ctx.tid, d["id"], {"stage": patch["stage"]})
-    ctx.audit("contact.updated", cid, {"fields": list(patch)})
+    ctx.audit("contact.updated", cid, {"fields": changed})
+    return {"contact": out_contact(updated, ctx)}
+
+
+@route("POST", r"/api/v1/contacts/(?P<cid>[\w]+)/undo", min_role="agent")
+def contacts_undo(ctx: Ctx) -> dict:
+    """Put back the values the last change replaced (1.42.3). Undo is itself a change and can be undone."""
+    ctx.require("records.undo")
+    cid = ctx.params["cid"]
+    c = ctx.store.get("contacts", ctx.tid, cid)
+    if not c:
+        raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+    if c.get("erased"):
+        raise ApiError(409, "ERASED", "This contact was erased under DPDP and cannot be changed.")
+    history = list(c.get("_history") or [])
+    if not history:
+        raise ApiError(409, "NOTHING_TO_UNDO", "There is no earlier change to undo.")
+    last = history.pop()
+    revert = {**(last.get("before") or {}), "_history": history, "last_activity_at": now()}
+    updated = ctx.store.update("contacts", ctx.tid, cid, revert)
+    for did, stage in (last.get("deal_stages") or {}).items():
+        if ctx.store.get("deals", ctx.tid, did):
+            ctx.store.update("deals", ctx.tid, did, {"stage": stage})
+    ctx.audit("contact.undone", cid, {"fields": sorted(last.get("before") or {})})
     return {"contact": out_contact(updated, ctx)}
 
 
@@ -1973,7 +2110,7 @@ def _purge_expired_leads(ctx: Ctx) -> int:
 @route("DELETE", r"/api/v1/contacts/(?P<cid>[\w]+)")
 def contacts_delete(ctx: Ctx) -> dict:
     """Move a lead to Deleted leads (the bin). Restorable for 15 days, then removed for good."""
-    ctx.require("delete_lead")
+    ctx.require("records.delete")
     cid = ctx.params["cid"]
     if str(ctx.body.get("confirm", "")).strip() != "DELETE":
         raise ApiError(400, "CONFIRM_REQUIRED", "Type DELETE in the box to confirm.")
@@ -2004,7 +2141,7 @@ def contacts_delete(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/leads/deleted")
 def contacts_archive_list(ctx: Ctx) -> dict:
-    ctx.require("delete_lead")
+    ctx.require("records.restore")
     _purge_expired_leads(ctx)
     rows = sorted(ctx.store.all("contacts_archive", ctx.tid), key=lambda r: -int(r.get("deleted_at") or 0))
     return {"leads": [{**out_contact(r, ctx), "deleted_at": r.get("deleted_at"),
@@ -2015,7 +2152,7 @@ def contacts_archive_list(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/leads/deleted/(?P<cid>[\w]+)/restore")
 def contacts_restore(ctx: Ctx) -> dict:
-    ctx.require("delete_lead")
+    ctx.require("records.restore")
     cid = ctx.params["cid"]
     _purge_expired_leads(ctx)
     row = ctx.store.get("contacts_archive", ctx.tid, cid)
@@ -9346,6 +9483,140 @@ def payment_gateway_disconnect(ctx: Ctx) -> dict:
     return {"removed": True}
 
 
+# ---- several payment providers per business (1.42.2, docs/53 section 23) ----
+# The main provider stays in `payment_gateway` (unchanged). Extra providers live in `payment_methods`.
+# A customer sees a menu with one link per connected provider and chooses one. Each provider sends
+# its own messages to its own address, and each is checked with its own key.
+
+def _connected_methods(tenant: dict) -> list[tuple[str, dict, bool]]:
+    primary = tenant.get("payment_gateway") or {}
+    out: list[tuple[str, dict, bool]] = []
+    if primary.get("provider"):
+        out.append((primary["provider"], primary, True))
+    for gw in tenant.get("payment_methods") or []:
+        if gw.get("provider") and gw["provider"] != primary.get("provider"):
+            out.append((gw["provider"], gw, False))
+    return out
+
+
+def _pay_options(tid: str, methods: list[tuple[str, dict, bool]], *, reference: str, amount_minor: int,
+                 currency: str, description: str, base_url: str) -> tuple[list[dict], list[dict]]:
+    """One payment link per connected provider. A provider that fails is listed as skipped, not hidden."""
+    options: list[dict] = []
+    skipped: list[dict] = []
+    first_error = None
+    for provider, gw, primary in methods:
+        try:
+            cfg = _gateway_cfg(tid, gw)
+            hook = base_url if primary else f"{base_url}/{provider}"
+            page = pg_mod.checkout(provider, cfg, reference=reference, amount_minor=amount_minor, currency=currency,
+                                   description=description, webhook_url=hook, transport=pb_mod.TRANSPORT)
+            options.append({"provider": provider, "label": pg_mod.PROVIDERS[provider]["label"], "url": page["url"]})
+        except (pg_mod.GatewayError, ApiError) as exc:
+            first_error = first_error or exc
+            skipped.append({"provider": provider, "reason": exc.message})
+    if not options:
+        if first_error is None:
+            raise ApiError(409, "GATEWAY_NOT_SET", "Set up a payment provider first.")
+        raise ApiError(first_error.status, first_error.code, first_error.message)
+    return options, skipped
+
+
+def _method_public(gw: dict, tid: str, primary: bool) -> dict:
+    provider = str(gw.get("provider") or "")
+    saved = gw.get("secrets") or {}
+    base = f"/api/v1/webhooks/payment-gateway/{tid}"
+    return {
+        "provider": provider, "label": pg_mod.PROVIDERS.get(provider, {}).get("label", ""), "primary": primary,
+        "values": dict(gw.get("values") or {}),
+        "secrets_saved": {k: bool(saved.get(k)) for k in pg_mod.secret_keys(provider)},
+        "webhook_path": base if primary else f"{base}/{provider}",
+        "updated_at": int(gw.get("updated_at") or 0), "updated_by": str(gw.get("updated_by") or ""),
+    }
+
+
+@route("GET", r"/api/v1/payment-methods", min_role="owner")
+def payment_methods_get(ctx: Ctx) -> dict:
+    tenant = _tenant_record(ctx)
+    return {"providers": pg_mod.catalogue(),
+            "methods": [_method_public(gw, ctx.tid, primary) for _, gw, primary in _connected_methods(tenant)]}
+
+
+@route("PUT", r"/api/v1/payment-methods/(?P<provider>[a-z]+)", min_role="owner")
+def payment_method_save(ctx: Ctx) -> dict:
+    provider = ctx.params["provider"]
+    if provider not in pg_mod.PROVIDERS:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a payment provider from the list.")
+    tenant = _tenant_record(ctx)
+    if (tenant.get("payment_gateway") or {}).get("provider") == provider:
+        raise ApiError(409, "ALREADY_MAIN", "This is already your main provider. Change it under Payment setup.")
+    values = (ctx.body or {}).get("values") or {}
+    if not isinstance(values, dict):
+        raise ApiError(422, "VALIDATION_FAILED", "Send the settings as a list of boxes.")
+    current = next((m for m in tenant.get("payment_methods") or [] if m.get("provider") == provider), None) or {}
+    saved_secrets = dict(current.get("secrets") or {})
+    keep = frozenset(k for k in pg_mod.secret_keys(provider) if not str(values.get(k) or "").strip() and saved_secrets.get(k))
+    clean, problems = pg_mod.validate_settings(provider, values, keep=keep)
+    if problems:
+        raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
+    ctx.require_step_up("payment_gateway", provider)
+    secrets_out: dict[str, str] = {}
+    for key in pg_mod.secret_keys(provider):
+        raw = str(values.get(key) or "").strip()
+        if raw:
+            secrets_out[key] = sec.seal(raw, aad=_gw_aad(ctx.tid, key))
+        elif key in keep:
+            secrets_out[key] = saved_secrets[key]
+    plain = {k: v for k, v in clean.items() if k not in pg_mod.secret_keys(provider)}
+    entry = {"provider": provider, "values": plain, "secrets": secrets_out, "updated_at": now(),
+             "updated_by": ctx.user.get("email", "")}
+    methods = [m for m in tenant.get("payment_methods") or [] if m.get("provider") != provider] + [entry]
+    if ctx.store.update("tenants", ctx.tid, ctx.tid, {"payment_methods": methods, "tenant_id": ctx.tid}) is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not save the payment provider. Try again.")
+    ctx.audit("payment_method.saved", ctx.tid, {"provider": provider, "plain_fields": sorted(plain)})
+    return {"saved": True, "method": _method_public(entry, ctx.tid, False), "webhook_url": _webhook_url(ctx)}
+
+
+@route("POST", r"/api/v1/payment-methods/(?P<provider>[a-z]+)/disconnect", min_role="owner")
+def payment_method_disconnect(ctx: Ctx) -> dict:
+    provider = ctx.params["provider"]
+    tenant = _tenant_record(ctx)
+    if not any(m.get("provider") == provider for m in tenant.get("payment_methods") or []):
+        raise ApiError(404, "NOT_FOUND", "That provider is not connected as an extra provider.")
+    ctx.require_step_up("payment_gateway", "disconnect")
+    methods = [m for m in tenant.get("payment_methods") or [] if m.get("provider") != provider]
+    if ctx.store.update("tenants", ctx.tid, ctx.tid, {"payment_methods": methods, "tenant_id": ctx.tid}) is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not remove the payment provider. Try again.")
+    ctx.audit("payment_method.removed", ctx.tid, {"provider": provider})
+    return {"removed": True}
+
+
+@route("POST", r"/api/v1/payment-menu", min_role="owner")
+def payment_menu_create(ctx: Ctx) -> dict:
+    """A payment request for one of the business's own customers, with a link for each connected provider."""
+    currency = str(ctx.body.get("currency") or "INR").strip().upper()
+    amount_minor = _money_or_400(ctx.body.get("amount"), currency)
+    description = ctx.body_str("description", 200, required=True)
+    methods = _connected_methods(_tenant_record(ctx))
+    if not methods:
+        raise ApiError(409, "GATEWAY_NOT_SET", "Connect a payment provider first: Payment setup.")
+    reference = pg_mod.new_reference()
+    try:
+        options, skipped = _pay_options(ctx.tid, methods, reference=reference, amount_minor=amount_minor,
+                                        currency=currency, description=description, base_url=_webhook_url(ctx))
+    except pg_mod.GatewayError as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
+    rec = ctx.store.insert("payment_requests", ctx.tid, {
+        "reference": reference, "kind": "customer_payment", "subaccount_id": "", "subaccount_name": description[:80],
+        "months": 0, "amount_minor": amount_minor, "currency": currency, "provider": options[0]["provider"],
+        "status": "pending", "checkout_url": options[0]["url"], "options": options, "skipped": skipped,
+        "created_by": ctx.user.get("email", ""),
+    }, prefix="prq")
+    ctx.audit("payment_request.menu_created", rec["id"], {"amount_minor": amount_minor, "currency": currency,
+                                                         "options": [o["provider"] for o in options]})
+    return {"request": rec}
+
+
 def _money_or_400(amount, currency: str) -> int:
     try:
         return pg_mod.to_minor(amount, currency)
@@ -9393,7 +9664,7 @@ def agency_payment_request_create(ctx: Ctx) -> dict:
 def payment_requests_list(ctx: Ctx) -> dict:
     _require_super_admin(ctx)
     rows = sorted(ctx.store.all("payment_requests", ctx.tid), key=lambda r: r.get("created_at") or 0, reverse=True)
-    return {"requests": [{k: v for k, v in r.items() if k != "checkout_url" or r.get("status") == "pending"}
+    return {"requests": [{k: v for k, v in r.items() if k not in ("checkout_url", "options") or r.get("status") == "pending"}
                          for r in rows[:50]]}
 
 
@@ -9424,9 +9695,10 @@ def _apply_gateway_payment(ctx: Ctx, tid: str, event: dict) -> dict:
         problem = f"The request was already {req.get('status')} when the payment arrived."
     elif event["amount_minor"] != req["amount_minor"] or event["currency"] != req["currency"]:
         problem = "The amount paid does not match the request. Check the payment in your provider."
-    child = next((t for t in ctx.store.db["tenants"]
+    customer = not req.get("subaccount_id")  # a payment-menu request for the business's own customer
+    child = None if customer else next((t for t in ctx.store.db["tenants"]
                   if t["id"] == req.get("subaccount_id") and t.get("parent_agency_tenant_id") == tid), None)
-    if not problem and child is None:
+    if not problem and not customer and child is None:
         problem = "The sub-account for this request no longer exists."
     if problem:
         ctx.store.update("payment_requests", tid, req["id"], {
@@ -9435,6 +9707,12 @@ def _apply_gateway_payment(ctx: Ctx, tid: str, event: dict) -> dict:
         ctx.store.audit(tid, "payment-gateway", "payment_request.needs_review", req["id"], {"reason": problem})
         return {"ok": True, "outcome": "needs_review", "reason": problem}
     at = now()
+    if customer:
+        ctx.store.update("payment_requests", tid, req["id"], {
+            "status": "paid", "paid_at": at, "provider_event_id": event["event_id"], "paid_until": 0,
+            "paid_amount_minor": event["amount_minor"], "paid_currency": event["currency"]})
+        ctx.store.audit(tid, "payment-gateway", "payment_request.paid", req["id"], {"customer": True})
+        return {"ok": True, "outcome": "applied"}
     until = subaccount_control.extend_paid_until(child, int(req["months"]), at)
     _save_subaccount(ctx, child["id"], {"billing_paid_until": until, "billing_last_payment_at": at,
                                         "billing_last_payment_months": int(req["months"])})
@@ -9454,9 +9732,26 @@ def payment_gateway_webhook(ctx: Ctx) -> dict:
     gw = (tenant or {}).get("payment_gateway") or {}
     if not gw.get("provider"):
         raise ApiError(404, "NOT_FOUND", "No payment provider is set up for this address.")
+    return _gateway_message(ctx, tid, gw)
+
+
+@route("POST", r"/api/v1/webhooks/payment-gateway/(?P<tid>[\w]+)/(?P<provider>[a-z]+)", public=True, bucket="public")
+def payment_gateway_method_webhook(ctx: Ctx) -> dict:
+    """A second or third provider connected to the business (1.42.2). Its own signature rule applies."""
+    tid = ctx.params["tid"]
+    provider = ctx.params["provider"]
+    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == tid), None)
+    gw = next((m for m in (tenant or {}).get("payment_methods") or [] if m.get("provider") == provider), None)
+    if not gw or gw.get("provider") == ((tenant or {}).get("payment_gateway") or {}).get("provider"):
+        raise ApiError(404, "NOT_FOUND", "No payment provider is set up for this address.")
+    return _gateway_message(ctx, tid, gw)
+
+
+def _gateway_message(ctx: Ctx, tid: str, gw: dict) -> dict:
+    """Verify one message against the provider that sent it, then record it."""
     cfg = _gateway_cfg(tid, gw)
     try:
-        event = pg_mod.verify_and_normalize(gw["provider"], cfg, ctx.headers, ctx.raw)
+        event = pg_mod.verify_and_normalize(gw["provider"], cfg, ctx.headers, ctx.raw, transport=pb_mod.TRANSPORT)
     except pg_mod.GatewayError as exc:
         raise ApiError(exc.status, exc.code, exc.message)
     if gw["provider"] in pb_mod.AUTO_RENEW:
@@ -9509,7 +9804,103 @@ def agency_billing_get(ctx: Ctx) -> dict:
         "state": subaccount_control.billing_state(child, now()),
         "mode": str(sub.get("mode") or ""), "status": str(sub.get("status") or ""),
         "plan_id": str(sub.get("plan_id") or ""),
+        "complimentary": _complimentary_view(child, now()),
+        "discount": _discount_view(child),
     }}
+
+
+def _complimentary_view(child: dict, at: int) -> dict:
+    c = child.get("complimentary") or {}
+    return {"active": subaccount_control.complimentary_active(child, at), "until": int(c.get("until") or 0),
+            "reason": str(c.get("reason") or ""), "granted_at": int(c.get("granted_at") or 0)}
+
+
+def _discount_view(child: dict) -> dict:
+    d = child.get("billing_discount") or {}
+    return {"percent": int(d.get("percent") or 0), "reason": str(d.get("reason") or ""),
+            "granted_at": int(d.get("granted_at") or 0)}
+
+
+def _workspace_confirm(ctx: Ctx, child: dict) -> None:
+    """A typed confirmation: the workspace's exact name. Free access and discounts change what is paid."""
+    if str(ctx.body.get("confirm") or "").strip() != str(child.get("name") or "").strip():
+        raise ApiError(400, "CONFIRM_REQUIRED", "Type the workspace's exact name to confirm.")
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/complimentary", min_role="owner")
+def agency_complimentary_grant(ctx: Ctx) -> dict:
+    """Free access for a workspace (1.42.2). No end date means it lasts until it is ended."""
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    _workspace_confirm(ctx, child)
+    reason = ctx.body_str("reason", 240, required=True)
+    if len(reason) < 10:
+        raise ApiError(422, "VALIDATION_FAILED", "Give a reason of at least 10 characters.")
+    days = ctx.body.get("days")
+    at = now()
+    if days in (None, "", 0, "0"):
+        until = 0
+    else:
+        try:
+            n = int(days)
+        except (TypeError, ValueError):
+            raise ApiError(422, "VALIDATION_FAILED", "days must be a whole number, or left empty for no end date.")
+        if not 1 <= n <= 3650:
+            raise ApiError(422, "VALIDATION_FAILED", "days must be from 1 to 3650, or left empty for no end date.")
+        until = at + n * 86400
+    comp = {"granted": True, "until": until, "reason": reason, "granted_at": at, "granted_by": ctx.user.get("email", "")}
+    _save_subaccount(ctx, child["id"], {"complimentary": comp})
+    ctx.audit("platform.complimentary.granted", child["id"], {"until": until, "reason": reason[:120]})
+    return {"ok": True, "complimentary": _complimentary_view({**child, "complimentary": comp}, at)}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/complimentary/end", min_role="owner")
+def agency_complimentary_end(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    _workspace_confirm(ctx, child)
+    if not (child.get("complimentary") or {}).get("granted"):
+        raise ApiError(409, "NOT_COMPLIMENTARY", "This workspace has no free access to end.")
+    _save_subaccount(ctx, child["id"], {"complimentary": {"granted": False, "ended_at": now(), "ended_by": ctx.user.get("email", "")}})
+    ctx.audit("platform.complimentary.ended", child["id"], {})
+    return {"ok": True}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/discount", min_role="owner")
+def agency_discount_set(ctx: Ctx) -> dict:
+    """An indefinite percentage discount off the plan price (1.42.2). 1 to 99 percent."""
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    _workspace_confirm(ctx, child)
+    reason = ctx.body_str("reason", 240, required=True)
+    if len(reason) < 10:
+        raise ApiError(422, "VALIDATION_FAILED", "Give a reason of at least 10 characters.")
+    try:
+        pct = int(ctx.body.get("percent"))
+    except (TypeError, ValueError):
+        raise ApiError(422, "VALIDATION_FAILED", "percent must be a whole number from 1 to 99.")
+    if not 1 <= pct <= 99:
+        raise ApiError(422, "VALIDATION_FAILED", "percent must be from 1 to 99. For free access, use complimentary access.")
+    at = now()
+    disc = {"percent": pct, "reason": reason, "granted_at": at, "granted_by": ctx.user.get("email", "")}
+    _save_subaccount(ctx, child["id"], {"billing_discount": disc})
+    ctx.audit("platform.discount.set", child["id"], {"percent": pct, "reason": reason[:120]})
+    sub = child.get("subscription") or {}
+    # An automatic renewal keeps the price it was set up with, so a new discount needs a new renewal.
+    return {"ok": True, "discount": _discount_view({**child, "billing_discount": disc}),
+            "restart_needed": sub.get("mode") == "mandate" and bool(sub.get("provider_subscription_id") or sub.get("status") == "awaiting_approval")}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/discount/end", min_role="owner")
+def agency_discount_end(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    _workspace_confirm(ctx, child)
+    if not (child.get("billing_discount") or {}).get("percent"):
+        raise ApiError(409, "NO_DISCOUNT", "This workspace has no discount to end.")
+    _save_subaccount(ctx, child["id"], {"billing_discount": {}})
+    ctx.audit("platform.discount.ended", child["id"], {})
+    return {"ok": True}
 
 
 @route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/billing", min_role="owner")
@@ -9534,14 +9925,16 @@ def agency_billing_start(ctx: Ctx) -> dict:
         if mode == "mandate":
             if provider not in pb_mod.AUTO_RENEW:
                 raise pg_mod.GatewayError(409, "AUTO_RENEW_UNAVAILABLE", pb_mod.UNAVAILABLE)
-            plan_ref = (plan.get("provider_plan_ids") or {}).get(provider)
+            price = pb_mod.price_for(plan, (child.get("billing_discount") or {}).get("percent", 0))
+            key = pb_mod.plan_key(provider, price)
+            plan_ref = (plan.get("provider_plan_ids") or {}).get(key)
             if not plan_ref:
-                plan_ref = pb_mod.ensure_provider_plan(provider, cfg, plan, transport=pb_mod.TRANSPORT)
-                plans = [{**p, "provider_plan_ids": {**(p.get("provider_plan_ids") or {}), provider: plan_ref}}
+                plan_ref = pb_mod.ensure_provider_plan(provider, cfg, plan, price, transport=pb_mod.TRANSPORT)
+                plans = [{**p, "provider_plan_ids": {**(p.get("provider_plan_ids") or {}), key: plan_ref}}
                          if p.get("id") == plan["id"] else p for p in root.get("billing_plans") or []]
                 ctx.store.update("tenants", ctx.tid, ctx.tid, {"billing_plans": plans, "tenant_id": ctx.tid})
-            page = pb_mod.start_mandate(provider, cfg, plan, plan_ref, workspace_id=child["id"],
-                                        transport=pb_mod.TRANSPORT)
+            page = pb_mod.start_mandate(provider, cfg, {**plan, "amount_minor": price}, plan_ref,
+                                        workspace_id=child["id"], transport=pb_mod.TRANSPORT)
             sub = {**(child.get("subscription") or {}), "mode": "mandate", "plan_id": plan["id"],
                    "status": "awaiting_approval", "provider": provider, "started_at": now(),
                    "provider_subscription_id": page.get("provider_subscription_id") or ""}
@@ -9549,22 +9942,23 @@ def agency_billing_start(ctx: Ctx) -> dict:
             ctx.audit("platform.billing.mandate_started", child["id"], {"plan": plan["id"], "provider": provider})
             return {"ok": True, "mode": "mandate", "url": page["url"]}
         reference = pg_mod.new_reference()
-        page = pg_mod.checkout(provider, cfg, reference=reference, amount_minor=plan["amount_minor"],
-                               currency=plan["currency"],
-                               description=f"{child.get('name', 'Workspace')}: {plan['name']}",
-                               webhook_url=_webhook_url(ctx), transport=pb_mod.TRANSPORT)
+        price = pb_mod.price_for(plan, (child.get("billing_discount") or {}).get("percent", 0))
+        options, skipped = _pay_options(ctx.tid, _connected_methods(root), reference=reference, amount_minor=price,
+                                        currency=plan["currency"],
+                                        description=f"{child.get('name', 'Workspace')}: {plan['name']}",
+                                        base_url=_webhook_url(ctx))
     except pg_mod.GatewayError as exc:
         raise ApiError(exc.status, exc.code, exc.message)
     ctx.store.insert("payment_requests", ctx.tid, {
         "reference": reference, "subaccount_id": child["id"], "subaccount_name": child.get("name", ""),
-        "months": plan["months"], "amount_minor": plan["amount_minor"], "currency": plan["currency"],
-        "provider": provider, "status": "pending", "checkout_url": page["url"],
-        "provider_ref": page.get("provider_ref", ""), "created_by": ctx.user.get("email", ""),
+        "months": plan["months"], "amount_minor": price, "currency": plan["currency"],
+        "provider": options[0]["provider"], "status": "pending", "checkout_url": options[0]["url"],
+        "options": options, "skipped": skipped, "created_by": ctx.user.get("email", ""),
     }, prefix="prq")
     sub = {**(child.get("subscription") or {}), "mode": "link", "plan_id": plan["id"]}
     _save_subaccount(ctx, child["id"], {"subscription": sub})
-    ctx.audit("platform.billing.link_created", child["id"], {"plan": plan["id"], "provider": provider})
-    return {"ok": True, "mode": "link", "url": page["url"]}
+    ctx.audit("platform.billing.link_created", child["id"], {"plan": plan["id"], "options": [o["provider"] for o in options]})
+    return {"ok": True, "mode": "link", "options": options, "url": options[0]["url"]}
 
 
 @route("POST", r"/api/v1/workflows/dag/validate", min_role="agent")

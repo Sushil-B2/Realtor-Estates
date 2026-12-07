@@ -588,6 +588,7 @@ def erase_contact(
         "city": "",
         "tags": ["erased"],
         "stage": "lost",
+        "_history": [],  # undo history holds earlier personal values: erasure removes them too (1.42.3)
         "erased": True,
         "erased_at": ts,
         "consent": {

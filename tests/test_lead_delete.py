@@ -1,7 +1,8 @@
 """Deleting a lead: owner and manager only, typed confirmation, 15-day bin.
 
 Rules under test (version 1.41.3, docs/53 section 14):
-  1. Only owner and manager may delete a lead. Agents, viewers and admins get 403.
+  1. Owner, admin and manager may delete a lead by default (1.42.3, the PRD's table). Agents and viewers get 403.
+     The Owner can narrow admin or manager in the permission table (tests/test_team_permissions.py).
   2. The request must carry the typed word DELETE, or it is refused before anything moves.
   3. The delete needs a fresh step-up confirmation for that one lead (423 without it).
   4. A lead with an open deal cannot be deleted (409) until the deal is won or lost.

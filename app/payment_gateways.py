@@ -11,7 +11,7 @@ Card, UPI, net banking and wallet payments happen on the provider's own payment 
 way they do on a shop website. Card numbers never reach this CRM.
 
 Providers in this build: Razorpay, Stripe, PhonePe (UPI and cards through its payment page), and
-"Another provider", which takes any payment link plus a signed webhook. PayU and PayPal need a
+"Another provider", which takes any payment link plus a signed webhook. PayU needs a
 browser page that the CRM does not serve yet; they are the next step (docs/53 section 20).
 
 Pure functions. HTTP goes through a `transport` argument so tests run without a network.
@@ -324,7 +324,7 @@ def _bad_signature() -> GatewayError:
 
 
 def verify_and_normalize(provider: str, cfg: dict[str, str], headers: dict[str, str], raw: bytes,
-                         *, now: int | None = None) -> dict[str, Any]:
+                         *, now: int | None = None, transport: Transport = default_transport) -> dict[str, Any]:
     """Check the signature, then return {event_id, reference, paid, amount_minor, currency, provider_ref}.
 
     `paid` is False for messages that are not a completed payment (they are acknowledged and ignored).
