@@ -47,6 +47,7 @@ from . import sessions as sess
 from . import stepup
 from . import payment_gateways as pg_mod
 from . import platform_admin as pa_mod
+from . import platform_billing as pb_mod
 from .stepup import SPENT
 from . import audit_retention as aud_ret
 from . import meters as ut
@@ -9458,7 +9459,112 @@ def payment_gateway_webhook(ctx: Ctx) -> dict:
         event = pg_mod.verify_and_normalize(gw["provider"], cfg, ctx.headers, ctx.raw)
     except pg_mod.GatewayError as exc:
         raise ApiError(exc.status, exc.code, exc.message)
+    if gw["provider"] in pb_mod.AUTO_RENEW:
+        # The signature has been checked above. Subscription messages (renewals, linking, halts)
+        # go to the Super Admin's billing; everything else is a one-time payment as before.
+        body = pg_mod._parse(ctx.raw)
+        sub_event = pb_mod.message_event(gw["provider"], body, ctx.headers)
+        if sub_event is not None:
+            out = pb_mod.apply_event(ctx.store, tid, sub_event, now())
+            if out.get("outcome") == "unknown_subscription":
+                # Stripe can send the paid invoice before the link event. A non-2xx makes it retry later.
+                raise ApiError(409, "SUBSCRIPTION_NOT_LINKED_YET", "This subscription is not linked yet. Send it again later.")
+            return out
     return _apply_gateway_payment(ctx, tid, event)
+
+
+# ---- Super Admin billing (1.42.1, docs/01-PRD.md section 11.2) ----
+
+@route("GET", r"/api/v1/platform/billing", min_role="owner")
+def platform_billing_get(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
+    root = _tenant_record(ctx)
+    provider = str((root.get("payment_gateway") or {}).get("provider") or "")
+    return {"ok": True, "plans": root.get("billing_plans") or [], "provider": provider,
+            "auto_renew_available": provider in pb_mod.AUTO_RENEW}
+
+
+@route("PUT", r"/api/v1/platform/billing/plans", min_role="owner")
+def platform_billing_plans_save(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
+    plans, problems = pb_mod.validate_plans((ctx.body or {}).get("plans"))
+    if problems:
+        raise ApiError(422, "VALIDATION_FAILED", " ".join(problems))
+    root = _tenant_record(ctx)
+    plans = pb_mod.keep_provider_ids(plans, root.get("billing_plans") or [])
+    saved = ctx.store.update("tenants", ctx.tid, ctx.tid, {"billing_plans": plans, "tenant_id": ctx.tid})
+    if saved is None:
+        raise ApiError(500, "SAVE_FAILED", "Could not save the plans. Try again.")
+    ctx.audit("platform.billing_plans.saved", ctx.tid, {"plans": len(plans)})
+    return {"ok": True, "plans": plans}
+
+
+@route("GET", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/billing", min_role="owner")
+def agency_billing_get(ctx: Ctx) -> dict:
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    sub = child.get("subscription") or {}
+    return {"ok": True, "billing": {
+        "paid_until": int(child.get("billing_paid_until") or 0),
+        "state": subaccount_control.billing_state(child, now()),
+        "mode": str(sub.get("mode") or ""), "status": str(sub.get("status") or ""),
+        "plan_id": str(sub.get("plan_id") or ""),
+    }}
+
+
+@route("POST", r"/api/v1/agency/subaccounts/(?P<tid>[\w]+)/billing", min_role="owner")
+def agency_billing_start(ctx: Ctx) -> dict:
+    """Start a workspace's billing: "mandate" (automatic renewal, default) or "link" (renewal link)."""
+    _require_super_admin(ctx)
+    child = _own_subaccount(ctx)
+    body = ctx.body or {}
+    mode = str(body.get("mode") or "").strip()
+    if mode not in ("mandate", "link"):
+        raise ApiError(422, "VALIDATION_FAILED", "Choose automatic renewal or a renewal link.")
+    root = _tenant_record(ctx)
+    plan = next((p for p in root.get("billing_plans") or [] if p.get("id") == body.get("plan_id")), None)
+    if plan is None:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a plan first. Add plans in Billing plans.")
+    gw = root.get("payment_gateway") or {}
+    if not gw.get("provider"):
+        raise ApiError(409, "GATEWAY_NOT_SET", "Set up your payment provider first: Settings, then Team & billing, then Payment setup.")
+    provider = gw["provider"]
+    cfg = _gateway_cfg(ctx.tid, gw)
+    try:
+        if mode == "mandate":
+            if provider not in pb_mod.AUTO_RENEW:
+                raise pg_mod.GatewayError(409, "AUTO_RENEW_UNAVAILABLE", pb_mod.UNAVAILABLE)
+            plan_ref = (plan.get("provider_plan_ids") or {}).get(provider)
+            if not plan_ref:
+                plan_ref = pb_mod.ensure_provider_plan(provider, cfg, plan, transport=pb_mod.TRANSPORT)
+                plans = [{**p, "provider_plan_ids": {**(p.get("provider_plan_ids") or {}), provider: plan_ref}}
+                         if p.get("id") == plan["id"] else p for p in root.get("billing_plans") or []]
+                ctx.store.update("tenants", ctx.tid, ctx.tid, {"billing_plans": plans, "tenant_id": ctx.tid})
+            page = pb_mod.start_mandate(provider, cfg, plan, plan_ref, workspace_id=child["id"],
+                                        transport=pb_mod.TRANSPORT)
+            sub = {**(child.get("subscription") or {}), "mode": "mandate", "plan_id": plan["id"],
+                   "status": "awaiting_approval", "provider": provider, "started_at": now(),
+                   "provider_subscription_id": page.get("provider_subscription_id") or ""}
+            _save_subaccount(ctx, child["id"], {"subscription": sub})
+            ctx.audit("platform.billing.mandate_started", child["id"], {"plan": plan["id"], "provider": provider})
+            return {"ok": True, "mode": "mandate", "url": page["url"]}
+        reference = pg_mod.new_reference()
+        page = pg_mod.checkout(provider, cfg, reference=reference, amount_minor=plan["amount_minor"],
+                               currency=plan["currency"],
+                               description=f"{child.get('name', 'Workspace')}: {plan['name']}",
+                               webhook_url=_webhook_url(ctx), transport=pb_mod.TRANSPORT)
+    except pg_mod.GatewayError as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
+    ctx.store.insert("payment_requests", ctx.tid, {
+        "reference": reference, "subaccount_id": child["id"], "subaccount_name": child.get("name", ""),
+        "months": plan["months"], "amount_minor": plan["amount_minor"], "currency": plan["currency"],
+        "provider": provider, "status": "pending", "checkout_url": page["url"],
+        "provider_ref": page.get("provider_ref", ""), "created_by": ctx.user.get("email", ""),
+    }, prefix="prq")
+    sub = {**(child.get("subscription") or {}), "mode": "link", "plan_id": plan["id"]}
+    _save_subaccount(ctx, child["id"], {"subscription": sub})
+    ctx.audit("platform.billing.link_created", child["id"], {"plan": plan["id"], "provider": provider})
+    return {"ok": True, "mode": "link", "url": page["url"]}
 
 
 @route("POST", r"/api/v1/workflows/dag/validate", min_role="agent")

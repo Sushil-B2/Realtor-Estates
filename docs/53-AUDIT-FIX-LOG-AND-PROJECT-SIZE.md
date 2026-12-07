@@ -687,3 +687,39 @@ subscriptions and grace automation (step 2), impersonation tickets (step 4), JEV
 **Tests:** `tests/test_platform_super_admin.py` (10): bootstrap rules, the Super Admin check, the 403 for
 other owners, the list showing control fields only, a workspace owner's own access, and settings that cannot
 forge the Super Admin flag.
+
+## 22. Super Admin billing: automatic renewal or renewal link (version 1.42.1) — build step 2
+
+**Decided by the owner (docs/01-PRD.md section 11.2):**
+- The Super Admin sells each workspace and collects its subscription through the Super Admin's own
+  payment gateway. The Super Admin's BYOK covers billing.
+- Automatic renewal (an e-mandate) is the default. A manual renewal link is the fallback.
+- Grace is 7 days after the paid-until date. Then the workspace is locked. A payment unlocks it.
+- The owner's choice of payment method for a workspace is the Super Admin's, per workspace.
+  The workspace does not choose its own method in this version.
+
+**Built (`app/platform_billing.py`, `app/api.py`):**
+- Plans: `PUT /api/v1/platform/billing/plans`. Plain-language checks. A plan's provider id is kept while its
+  price is unchanged, because providers do not let a price be edited.
+- Per workspace: `POST /api/v1/agency/subaccounts/{tid}/billing` with `mode` `mandate` or `link` and a `plan_id`.
+  `GET` on the same path returns the paid-until date, state (paid, grace, overdue, not set), mode and status.
+  Both are Super Admin only.
+- Renewal through the provider's webhook (`/api/v1/webhooks/payment-gateway/{root}`), after the
+  signature check. Razorpay: `subscription.charged`, `subscription.halted`, `subscription.cancelled`.
+  Stripe: `checkout.session.completed` (links the subscription), `invoice.paid`, `invoice.payment_failed`,
+  `customer.subscription.deleted`.
+- A renewal is idempotent on the provider's event id. An amount or currency mismatch is set to
+  `needs_review`. A Stripe event that arrives before its link returns a 409 so Stripe sends it again.
+- PhonePe and custom providers offer renewal links only. The API says so plainly.
+
+**Before go-live (not done in this sandbox):**
+- In the Razorpay dashboard, enable the subscription events above on the business's webhook.
+- In Stripe, enable the four events above on the endpoint. A Stripe thank-you page address is required.
+- Run one renewal with test keys end to end. The provider request shapes follow each provider's public
+  API as known at build time; they have not been checked against a live account.
+- Reminders (WhatsApp and e-mail before a due date) are build step 4, not this one.
+- Cancelling an e-mandate from the app is not built yet. Cancel it in the provider's dashboard for now.
+
+**Tests:** `tests/test_platform_billing.py` (19): plan checks, provider plan and subscription calls through a
+fake transport, webhook message reading, renewal, duplicate, amount mismatch, link attachment, and the
+Super Admin-only routes.

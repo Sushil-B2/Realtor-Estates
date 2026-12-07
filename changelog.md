@@ -1,3 +1,15 @@
+## 1.42.1 — 2026-12-07 (Super Admin billing: automatic renewal or renewal link)
+
+- New: billing plans (monthly or annual, in INR, USD, EUR or GBP), saved by the Super Admin only.
+- New: each workspace pays by **automatic renewal** (e-mandate: Razorpay or Stripe subscription, the default)
+  or by a **renewal link** (any provider, including PhonePe and custom). The Super Admin chooses per workspace.
+- New: a verified renewal moves the workspace's paid-until date forward and clears a lock at once.
+  Duplicate charges change nothing. A charge with the wrong amount is held for review, not applied.
+- Changed: the 7-day grace and lock are unchanged (`subaccount_control`); a halted or cancelled
+  subscription is recorded on the workspace.
+- Tests: `tests/test_platform_billing.py` (19), using a fake provider transport. No provider is contacted.
+- Docs: `docs/53` section 22, `docs/01-PRD.md` section 11.2 (unchanged), counts refreshed.
+
 ## 1.42.0 — 2026-11-17 (Super Admin above every workspace)
 
 - New: one Super Admin account, recorded on the root tenant and set only by `platform_admin.bootstrap()`.
