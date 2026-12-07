@@ -469,3 +469,17 @@ def test_the_team_screen_has_department_permissions_and_the_permission_table():
     assert 'value="admin"' not in plat and "option value=\"admin\"" not in plat
     work = (root / "views-workspaces.js").read_text(encoding="utf-8")
     assert "const pay = role === 'owner';" in work   # partner payouts are the Owner's alone
+
+
+def test_undo_history_is_not_shown_in_the_contact_or_the_dsr_export(workspace):
+    """Step 3 review L3: the undo history holds earlier personal values. It must not leave the workspace in the
+    contact view or in the data-subject export. Both builders copy named fields only; this proves it live."""
+    _tid, _name, s = workspace
+    cid = _contact(s, "Hidden Ledger")
+    status, body, _ = s.call("PATCH", f"/api/v1/contacts/{cid}", {"name": "Hidden Ledger Two"})
+    assert status == 200
+    status, body, _ = s.call("GET", f"/api/v1/contacts/{cid}")
+    assert status == 200 and "_history" not in body["contact"] and "_history" not in str(body)
+    status, body, _ = s.call("GET", f"/api/v1/contacts/{cid}/dsr-export")
+    assert status == 200, body
+    assert "_history" not in str(body) and "Hidden Ledger\"" not in str(body)

@@ -23,7 +23,7 @@
   All of it calls the existing routes; the server still decides.
 - Changed: provider plan keys from the 1.42.1 form (`razorpay`, no price) are dropped on save, not carried forward.
   No behaviour change: they were never read. Effect: one new provider plan per plan and provider after deploy.
-- Tests: `tests/test_team_permissions.py` (33), and updated expectations in six files (MFA, KMS, vertical CRM,
+- Tests: `tests/test_team_permissions.py` (35), and updated expectations in six files (MFA, KMS, vertical CRM,
   channel partners, usage, payment menu) for the new rights. The partner-payout test no longer pays as a Manager.
 - Docs: `docs/01-PRD.md` sections 11.1 and 11.3; `docs/53` section 26.
 

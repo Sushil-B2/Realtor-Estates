@@ -811,7 +811,9 @@ decides every rule; the screen only sends the owner's choice.
 Provider plan keys: the 1.42.1 bare keys are dropped on save (never read). One new provider plan per plan and
 provider after deploy. See `reviews/step2-readback-2026-12-07.md`.
 
-Tests: `tests/test_team_permissions.py` (34), including the SSO, OAuth and white-label refusal for a Manager and a
-source check of the team screen. Full suite: 894 passed, 12 skipped, 3 known pre-existing failures.
+Undo history (step 3 review L3): a live test shows `_history` is absent from the contact view and the DSR export.
+
+Tests: `tests/test_team_permissions.py` (35), including the SSO, OAuth and white-label refusal for a Manager and a
+source check of the team screen. Full suite: 895 passed, 12 skipped, 3 known pre-existing failures.
 Six other files changed expectations for the new rights (MFA, KMS, vertical CRM, payment menu, channel
 partners, usage). The partner-payout test asserts that a Manager is refused. No payment is made in that test.
