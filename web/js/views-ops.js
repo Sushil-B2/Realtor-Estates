@@ -28,8 +28,9 @@ RE.views.dashboard = async () => {
   const tasks = { tasks: b.tasks || [] };
   const k = ov.kpi;
   const s = ov.series;
-  const prevLeads = s.leads[s.leads.length - 2] || 1;
-  const leadDelta = ((s.leads[s.leads.length - 1] - prevLeads) / prevLeads) * 100;
+  const prevLeads = s.leads[s.leads.length - 2] || 0;
+  // No change arrow when last month had no leads to compare with.
+  const leadDelta = prevLeads > 0 ? ((s.leads[s.leads.length - 1] - prevLeads) / prevLeads) * 100 : null;
   const pending = learn.proposals.filter((p) => p.status === 'pending');
   const hottest = pending[0];
 
@@ -49,9 +50,9 @@ RE.views.dashboard = async () => {
 
     <div class="grid g-4" style="margin-bottom:14px">
       ${kpiCard('Leads · 30 days', fmtNum(k.leads_30d), leadDelta, s.leads.slice(-8), 'Lead volume', '#4f46e5')}
-      ${kpiCard('Site visits', fmtNum(k.site_visits_30d), 8.4, s.site_visits.slice(-8), `${pct(k.site_visits_30d / Math.max(1, k.leads_30d))} of leads`, '#0e7490')}
-      ${kpiCard('Bookings', fmtNum(k.bookings_30d), 12.1, s.bookings.slice(-8), `${fmtMoney(k.won_value)} booked`, '#059669')}
-      ${kpiCard('Revenue · 30 days', fmtMoney(k.revenue_30d), 9.7, s.revenue.slice(-8), 'earned', '#7c3aed')}
+      ${kpiCard('Site visits', fmtNum(k.site_visits_30d), null, s.site_visits.slice(-8), `${pct(k.site_visits_30d / Math.max(1, k.leads_30d))} of leads`, '#0e7490')}
+      ${kpiCard('Bookings', fmtNum(k.bookings_30d), null, s.bookings.slice(-8), `${fmtMoney(k.won_value)} booked`, '#059669')}
+      ${kpiCard('Revenue · 30 days', fmtMoney(k.revenue_30d), null, s.revenue.slice(-8), 'earned', '#7c3aed')}
     </div>
 
     <div class="grid g-2-1" style="margin-bottom:14px">
