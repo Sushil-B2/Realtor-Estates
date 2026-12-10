@@ -2439,6 +2439,23 @@ def _visit_payload(ctx: Ctx, visit: dict) -> dict:
     return out
 
 
+@route("GET", r"/api/v1/contacts/(?P<cid>[\w]+)/reveal")
+def contacts_reveal(ctx: Ctx) -> dict:
+    """Full phone and email for one contact. Owner and manager only (`pii:read`).
+
+    Every reveal is written to the audit log. The log names the contact and the
+    fields, never the values.
+    """
+    ctx.require("pii:read")
+    c = ctx.store.get("contacts", ctx.tid, ctx.params["cid"])
+    if not c:
+        raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+    phone = sec.unseal(c.get("phone_enc", ""), aad=c["tenant_id"])
+    email = sec.unseal(c.get("email_enc", ""), aad=c["tenant_id"])
+    ctx.audit("contact.pii_revealed", c["id"], {"fields": ["phone", "email"]})
+    return {"contact_id": c["id"], "phone": phone, "email": email}
+
+
 @route("GET", r"/api/v1/contacts/(?P<cid>[\w]+)/matches")
 def contact_matches(ctx: Ctx) -> dict:
     """Ranked, explainable property shortlist for one buyer requirement."""
