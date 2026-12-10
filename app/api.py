@@ -48,6 +48,7 @@ from . import sessions as sess
 from . import stepup
 from . import payment_gateways as pg_mod
 from . import platform_admin as pa_mod
+from . import superadmin_setup as sa_setup
 from . import platform_billing as pb_mod
 from . import permissions as perm_mod
 from .stepup import SPENT
@@ -461,6 +462,14 @@ def auth_signup(ctx: Ctx) -> dict:
         "tenant": {"id": tid, "name": org, "slug": slug, "plan": "trial"},
     }
 
+
+@route("POST", r"/api/v1/platform/setup-super-admin", public=True, bucket="auth")
+def platform_setup_super_admin(ctx: Ctx) -> dict:
+    """One-time Super Admin setup (docs/01 section 11.1). Locked by RE_SUPERADMIN_SETUP_CODE."""
+    try:
+        return sa_setup.setup(ctx.store, ctx.body, cfg.get("RE_SUPERADMIN_SETUP_CODE", "").strip())
+    except sa_setup.SetupRefused as exc:
+        raise ApiError(exc.status, exc.code, exc.message)
 
 @route("POST", r"/api/v1/auth/login", public=True, bucket="auth")
 def auth_login(ctx: Ctx) -> dict:
