@@ -907,8 +907,8 @@ Object.assign(RE.actions, {
               : `<button type="button" class="btn sm" data-act="capture-consent" data-id="${esc(c.id)}" data-status="granted">${icon('check')}They said yes</button>`}
           </div>
           <dl class="kv">
-            <dt>Phone</dt><dd class="mono">${esc(c.phone || '—')}</dd>
-            <dt>Email</dt><dd class="mono">${esc(c.email || '—')}</dd>
+            <dt>Phone</dt><dd class="mono" id="pii-phone-${esc(c.id)}">${esc(c.phone || '—')}${((((RE.state.me || {}).user || {}).permissions) || (RE.state.me || {}).permissions || {})['pii:read'] ? ` <button type="button" class="btn sm ghost" data-act="reveal-pii" data-id="${esc(c.id)}">Show number</button>` : ''}</dd>
+            <dt>Email</dt><dd class="mono" id="pii-email-${esc(c.id)}">${esc(c.email || '—')}</dd>
             <dt>City</dt><dd>${esc(c.city || '—')}</dd>
             <dt>Looking for</dt><dd>${esc(c.requirement || '—')}</dd>
             <dt>Budget</dt><dd>${budget}</dd>
@@ -953,8 +953,23 @@ Object.assign(RE.actions, {
     } catch (_) {}
   },
 
+  /* Owner or manager asks to see the full number. The server logs the reveal. */
+  'reveal-pii'(el) {
+    const id = el.dataset.id;
+    el.disabled = true;
+    api(`/api/v1/contacts/${encodeURIComponent(id)}/reveal`, { fresh: true })
+      .then((r) => {
+        const copy = (v) => (v ? ` <button type="button" class="btn sm ghost" data-act="copy-text" data-text="${esc(v)}">Copy</button>` : '');
+        const p = document.getElementById(`pii-phone-${id}`);
+        const e = document.getElementById(`pii-email-${id}`);
+        if (p) p.innerHTML = `${esc(r.phone || '—')}${copy(r.phone)}`;
+        if (e) e.innerHTML = `${esc(r.email || '—')}${copy(r.email)}`;
+      })
+      .catch(() => { el.disabled = false; });
+  },
+
   /* Staff call from their own phone; the app keeps the record. It never dials
-     and never shows the full number (numbers stay masked for every role). */
+     and never shows the full number unless the owner or manager reveals it. */
   'log-call'(el) {
     const id = el.dataset.id;
     modal({
