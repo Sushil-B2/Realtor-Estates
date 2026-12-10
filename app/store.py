@@ -1683,46 +1683,89 @@ class Store:
 
     # ---------------- derived analytics ----------------
     def analytics(self, tenant_id: str) -> dict:
-        """Twelve months of deterministic operational metrics for the tenant."""
-        rng = random.Random(hash(tenant_id) % 10_000)
-        months = ["Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov"]
-        base = 210
-        leads, visits, bookings, revenue = [], [], [], []
-        for i in range(12):
-            seasonal = 1 + 0.18 * ((i % 6) / 6 - 0.25)
-            growth = 1 + 0.035 * i
-            l = int(base * seasonal * growth * rng.uniform(0.92, 1.09))
-            v = int(l * rng.uniform(0.19, 0.29))
-            b = int(v * rng.uniform(0.22, 0.34))
-            leads.append(l)
-            visits.append(v)
-            bookings.append(b)
-            revenue.append(int(b * rng.uniform(2.6e6, 4.4e6)))
+        """Last twelve calendar months of REAL counts for the tenant.
+
+        Reports must never show invented numbers. Every figure here is counted
+        from the tenant's own contacts, deals and site visits. An empty
+        workspace gets zeros.
+        """
+        import datetime as _dt
+
+        cur = _dt.datetime.fromtimestamp(now())
+        keys: list[tuple[int, int]] = []
+        y, m = cur.year, cur.month
+        for _ in range(12):
+            keys.append((y, m))
+            m -= 1
+            if m == 0:
+                m, y = 12, y - 1
+        keys.reverse()
+        index = {k: i for i, k in enumerate(keys)}
+        names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+        def bucket(ts) -> int | None:
+            try:
+                d = _dt.datetime.fromtimestamp(int(ts or 0))
+            except (TypeError, ValueError, OverflowError, OSError):
+                return None
+            return index.get((d.year, d.month))
+
+        contacts = self.all("contacts", tenant_id)
+        deals = self.all("deals", tenant_id)
+        visits = [v for v in self.all("site_visits", tenant_id)
+                  if str(v.get("status") or "").lower() not in ("cancelled", "canceled")]
+        won = [d for d in deals if d.get("stage") == "won"]
+
+        leads = [0] * 12
+        for c in contacts:
+            i = bucket(c.get("created_at"))
+            if i is not None:
+                leads[i] += 1
+        site_visits = [0] * 12
+        for v in visits:
+            i = bucket(v.get("scheduled_at"))
+            if i is not None:
+                site_visits[i] += 1
+        bookings = [0] * 12
+        revenue = [0] * 12
+        for d in won:
+            i = bucket(d.get("won_at") or d.get("updated_at") or d.get("created_at"))
+            if i is not None:
+                bookings[i] += 1
+                revenue[i] += int(d.get("value") or 0)
+
+        # Sources: counted from each contact's own source field. No cost data
+        # exists here, so cost per lead is left out (None) rather than guessed.
+        by_source: dict[str, dict] = {}
+        for c in contacts:
+            name = str(c.get("source") or "Unknown").strip() or "Unknown"
+            row = by_source.setdefault(name, {"name": name, "leads": 0, "won": 0})
+            row["leads"] += 1
+            if c.get("stage") == "won":
+                row["won"] += 1
+        sources = []
+        for row in sorted(by_source.values(), key=lambda r: -r["leads"]):
+            sources.append({
+                "name": row["name"],
+                "leads": row["leads"],
+                "cpl": None,
+                "conversion": round(row["won"] / row["leads"], 2) if row["leads"] else 0,
+            })
+
+        consented = len([c for c in contacts if (c.get("consent") or {}).get("status") == "granted"])
         return {
-            "months": months,
+            "months": [names[k[1] - 1] for k in keys],
             "leads": leads,
-            "site_visits": visits,
+            "site_visits": site_visits,
             "bookings": bookings,
             "revenue": revenue,
             "funnel": [
-                {"stage": "Captured", "count": sum(leads)},
-                {"stage": "Consented", "count": int(sum(leads) * 0.91)},
-                {"stage": "AI-qualified", "count": int(sum(leads) * 0.62)},
-                {"stage": "Site visit", "count": sum(visits)},
-                {"stage": "Negotiation", "count": int(sum(visits) * 0.41)},
-                {"stage": "Booked", "count": sum(bookings)},
+                {"stage": "Captured", "count": len(contacts)},
+                {"stage": "Consented", "count": consented},
+                {"stage": "Site visit", "count": len(visits)},
+                {"stage": "Booked", "count": len(won)},
             ],
-            "sources": [
-                {"name": "99acres", "leads": 412, "cpl": 740, "conversion": 0.11},
-                {"name": "MagicBricks", "leads": 366, "cpl": 690, "conversion": 0.09},
-                {"name": "Meta Lead Ads", "leads": 520, "cpl": 1130, "conversion": 0.14},
-                {"name": "Google Ads", "leads": 286, "cpl": 981, "conversion": 0.18},
-                {"name": "WhatsApp CTWA", "leads": 233, "cpl": 310, "conversion": 0.21},
-                {"name": "Organic / SEO", "leads": 174, "cpl": 0, "conversion": 0.13},
-                {"name": "Referral", "leads": 96, "cpl": 0, "conversion": 0.27},
-                {"name": "Walk-in", "leads": 71, "cpl": 0, "conversion": 0.31},
-            ],
+            "sources": sources,
         }
-
 
 STORE = Store()

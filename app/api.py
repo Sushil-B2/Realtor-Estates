@@ -5953,30 +5953,44 @@ def analytics_overview(ctx: Ctx) -> dict:
     a = ctx.store.analytics(ctx.tid)
     deals = ctx.store.all("deals", ctx.tid)
     contacts = ctx.store.all("contacts", ctx.tid)
+    visits = [v for v in ctx.store.all("site_visits", ctx.tid)
+              if str(v.get("status") or "").lower() not in ("cancelled", "canceled")]
     won = [d for d in deals if d.get("stage") == "won"]
+    month_ago = ctx.now - 30 * 86400
+    today_start = ctx.now - (ctx.now % 86400)
+
+    def _ts(v) -> int:
+        try:
+            return int(v or 0)
+        except (TypeError, ValueError):
+            return 0
+
     pipeline_value = sum(d.get("value", 0) for d in deals if d.get("stage") not in ("won", "lost"))
     leaked = len([c for c in contacts if (c.get("consent") or {}).get("status") != "granted"])
+    rated = [c.get("score") for c in contacts if isinstance(c.get("score"), (int, float))]
+    won_recent = [d for d in won if _ts(d.get("won_at") or d.get("updated_at") or d.get("created_at")) >= month_ago]
     return {
         "kpi": {
-            "leads_30d": sum(a["leads"][-1:]),
-            "site_visits_30d": sum(a["site_visits"][-1:]),
-            "bookings_30d": sum(a["bookings"][-1:]),
-            "revenue_30d": sum(a["revenue"][-1:]),
+            "leads_30d": len([c for c in contacts if _ts(c.get("created_at")) >= month_ago]),
+            "site_visits_30d": len([v for v in visits if _ts(v.get("scheduled_at")) >= month_ago]),
+            "bookings_30d": len(won_recent),
+            "revenue_30d": sum(int(d.get("value") or 0) for d in won_recent),
             "pipeline_value": pipeline_value,
             "won_value": sum(d.get("value", 0) for d in won),
             "open_deals": len([d for d in deals if d.get("stage") not in ("won", "lost")]),
             "contacts": len(contacts),
-            "avg_lead_score": round(sum(c.get("score", 0) for c in contacts) / max(1, len(contacts))),
+            "avg_lead_score": round(sum(rated) / len(rated)) if rated else None,
             "consent_gap": leaked,
-            "ai_handled_pct": 0.64,
-            "median_first_response_s": 78,
+            # Not measured yet: returned as null so the screen shows a dash, not a made-up number.
+            "ai_handled_pct": None,
+            "median_first_response_s": None,
         },
         "series": a,
         "today": {
-            "site_visits_booked": 6,
-            "ai_calls_placed": 41,
-            "whatsapp_sent": 268,
-            "holds_expiring": 2,
+            "site_visits_booked": len([v for v in visits if today_start <= _ts(v.get("scheduled_at")) < today_start + 86400]),
+            "ai_calls_placed": 0,
+            "whatsapp_sent": 0,
+            "holds_expiring": 0,
             "tasks_due": len([t for t in ctx.store.all("tasks", ctx.tid) if not t.get("done")]),
         },
     }
@@ -6161,45 +6175,31 @@ def analytics_forecast(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/analytics/insights")
 def analytics_insights(ctx: Ctx) -> dict:
+    """Only insights computed from this workspace's own numbers. No canned advice."""
     a = ctx.store.analytics(ctx.tid)
+    insights: list[dict] = []
     leads = a["leads"]
-    trend = leads[-1] - leads[0]
-    best_source = max(a["sources"], key=lambda s: s["conversion"])
-    worst_source = min([s for s in a["sources"] if s["cpl"] > 0], key=lambda s: s["conversion"])
-    return {
-        "insights": [
-            {
-                "title": "Shift 12% of Meta budget to Google Search",
-                "detail": f"Google converts at {int(a['sources'][3]['conversion']*100)}% vs Meta {int(a['sources'][2]['conversion']*100)}% at a similar CPL. Expected +9 site visits/month.",
-                "confidence": 0.78,
-                "impact": "high",
-            },
-            {
-                "title": "Referral is the highest-converting channel — formalise it",
-                "detail": f"Referral converts at {int(best_source['conversion']*100)}% with zero CPL. A ₹25k referral incentive pays back on the first booking.",
-                "confidence": 0.83,
-                "impact": "high",
-            },
-            {
-                "title": f"Pause or rebuild: {worst_source['name']}",
-                "detail": f"CPL ₹{worst_source['cpl']} with {int(worst_source['conversion']*100)}% conversion — the worst unit economics in the mix.",
-                "confidence": 0.71,
-                "impact": "medium",
-            },
-            {
-                "title": "Doc-pack-first sequence lifts show-rate",
-                "detail": "Conversations where the document pack preceded the visit confirmation showed higher attendance. Test in the next 200 leads.",
-                "confidence": 0.66,
-                "impact": "medium",
-            },
-            {
-                "title": f"Lead volume trend {trend:+d} over 12 months",
-                "detail": "Seasonality peaks in Oct–Nov (festive). Increase ad budget 3 weeks before the peak rather than during it.",
-                "confidence": 0.74,
-                "impact": "medium",
-            },
-        ]
-    }
+    if sum(leads) == 0:
+        return {"insights": []}
+    last3, prior3 = sum(leads[-3:]), sum(leads[-6:-3])
+    if prior3 > 0:
+        change = round((last3 - prior3) / prior3 * 100)
+        insights.append({
+            "title": f"Leads changed {change:+d}% over the last 3 months",
+            "detail": f"{last3} new contacts in the last 3 months, compared with {prior3} in the 3 months before.",
+            "confidence": 1.0,
+            "impact": "medium",
+        })
+    proven = [s for s in a["sources"] if s["leads"] >= 5]
+    if proven:
+        best = max(proven, key=lambda s: s["conversion"])
+        insights.append({
+            "title": f"{best['name']} converts best so far",
+            "detail": f"{int(best['conversion'] * 100)}% of its {best['leads']} contacts reached Won.",
+            "confidence": 1.0,
+            "impact": "high",
+        })
+    return {"insights": insights}
 
 
 # ==========================================================================
