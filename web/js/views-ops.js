@@ -907,8 +907,8 @@ Object.assign(RE.actions, {
               : `<button type="button" class="btn sm" data-act="capture-consent" data-id="${esc(c.id)}" data-status="granted">${icon('check')}They said yes</button>`}
           </div>
           <dl class="kv">
-            <dt>Phone</dt><dd class="mono" id="pii-phone-${esc(c.id)}">${esc(c.phone || '—')}${((((RE.state.me || {}).user || {}).permissions) || (RE.state.me || {}).permissions || {})['pii:read'] ? ` <button type="button" class="btn sm ghost" data-act="reveal-pii" data-id="${esc(c.id)}">Show number</button>` : ''}</dd>
-            <dt>Email</dt><dd class="mono" id="pii-email-${esc(c.id)}">${esc(c.email || '—')}</dd>
+            <dt>Phone</dt><dd class="mono" id="pii-phone-${esc(c.id)}"><span class="pii-val" data-masked="${esc(c.phone || '—')}">${esc(c.phone || '—')}</span>${((((RE.state.me || {}).user || {}).permissions) || (RE.state.me || {}).permissions || {})['pii:read'] ? ` <button type="button" class="pii-eye" data-act="reveal-pii" data-id="${esc(c.id)}" aria-label="Show phone and email" title="Show phone and email" style="background:none;border:0;cursor:pointer;color:inherit;padding:4px;min-width:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle">${icon('eye')}</button>` : ''}<span class="pii-copy"></span></dd>
+            <dt>Email</dt><dd class="mono" id="pii-email-${esc(c.id)}"><span class="pii-val" data-masked="${esc(c.email || '—')}">${esc(c.email || '—')}</span><span class="pii-copy"></span></dd>
             <dt>City</dt><dd>${esc(c.city || '—')}</dd>
             <dt>Looking for</dt><dd>${esc(c.requirement || '—')}</dd>
             <dt>Budget</dt><dd>${budget}</dd>
@@ -953,19 +953,45 @@ Object.assign(RE.actions, {
     } catch (_) {}
   },
 
-  /* Owner or manager asks to see the full number. The server logs the reveal. */
+  /* Owner or manager shows or hides the full phone and email. Showing asks the
+     server, which logs the reveal. Hiding only changes what is on screen. */
   'reveal-pii'(el) {
     const id = el.dataset.id;
+    const rows = [document.getElementById(`pii-phone-${id}`), document.getElementById(`pii-email-${id}`)].filter(Boolean);
+    const btnStyle = 'background:none;border:0;cursor:pointer;color:inherit;padding:4px;min-width:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle';
+    const copyBtn = (v, label) => (v ? `<button type="button" class="pii-eye" data-act="copy-text" data-text="${esc(v)}" aria-label="Copy ${label}" title="Copy ${label}" style="${btnStyle}">${icon('copy')}</button>` : '');
+    if (el.dataset.shown === '1') {
+      rows.forEach((row) => {
+        const val = row.querySelector('.pii-val');
+        const cp = row.querySelector('.pii-copy');
+        if (val) val.textContent = val.dataset.masked || '—';
+        if (cp) cp.innerHTML = '';
+      });
+      el.dataset.shown = '0';
+      el.innerHTML = icon('eye');
+      el.setAttribute('aria-label', 'Show phone and email');
+      el.title = 'Show phone and email';
+      return;
+    }
     el.disabled = true;
     api(`/api/v1/contacts/${encodeURIComponent(id)}/reveal`, { fresh: true })
       .then((r) => {
-        const copy = (v) => (v ? ` <button type="button" class="btn sm ghost" data-act="copy-text" data-text="${esc(v)}">Copy</button>` : '');
-        const p = document.getElementById(`pii-phone-${id}`);
-        const e = document.getElementById(`pii-email-${id}`);
-        if (p) p.innerHTML = `${esc(r.phone || '—')}${copy(r.phone)}`;
-        if (e) e.innerHTML = `${esc(r.email || '—')}${copy(r.email)}`;
+        const fill = (row, value, label) => {
+          if (!row) return;
+          const val = row.querySelector('.pii-val');
+          const cp = row.querySelector('.pii-copy');
+          if (val) val.textContent = value || '—';
+          if (cp) cp.innerHTML = copyBtn(value, label);
+        };
+        fill(rows[0], r.phone, 'phone');
+        fill(rows[1], r.email, 'email');
+        el.dataset.shown = '1';
+        el.innerHTML = icon('eyeOff');
+        el.setAttribute('aria-label', 'Hide phone and email');
+        el.title = 'Hide phone and email';
       })
-      .catch(() => { el.disabled = false; });
+      .catch(() => {})
+      .finally(() => { el.disabled = false; });
   },
 
   /* Staff call from their own phone; the app keeps the record. It never dials
