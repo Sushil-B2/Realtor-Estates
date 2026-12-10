@@ -43,3 +43,11 @@ def test_insights_contain_no_canned_advice(owner):
     assert "Doc-pack" not in text
     assert "Seasonality" not in text
 
+
+
+def test_funnel_has_the_six_stages_the_page_reads(owner):
+    _, body, _ = owner.call("GET", "/api/v1/analytics/overview")
+    funnel = body["series"]["funnel"]
+    assert len(funnel) == 6
+    assert funnel[0]["count"] >= funnel[3]["count"] >= 0
+    assert all(f["count"] >= 0 for f in funnel)
