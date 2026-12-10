@@ -707,6 +707,16 @@ class Store:
             self._invalidate_req_cache(tenant_id, coll)
             return dict(fresh)
         if self.stateless_reads and self.backend and coll not in self._STATELESS_ROUTING:
+            if callable(getattr(self.backend, "merge_document", None)):
+                # 1.42.4 (review L4): merge the changed fields in the database, as the routing collections do.
+                # Writing back a whole copy read a moment earlier could drop another instance's change.
+                with self.lock:
+                    merged = self.backend.merge_document(
+                        coll, tenant_id, rid, {**patch, "id": rid, "tenant_id": tenant_id, "updated_at": now()})
+                    if merged is None:
+                        return None
+                    self._invalidate_req_cache(tenant_id, coll)
+                    return dict(merged)
             with self.lock:
                 existing = self.backend.get_document(coll, tenant_id, rid)
                 if not existing:
@@ -731,6 +741,33 @@ class Store:
                     self.save()
                     return dict(new)
         return None
+
+    def update_if(self, coll: str, tenant_id: str, rid: str, patch: dict,
+                  expect: dict) -> tuple[str, dict | None]:
+        """Compare-and-set (1.42.4, review L4). Apply `patch` only while each field in `expect` still holds
+        its expected value (None = absent). Works across instances on Postgres, and within one process.
+
+        Returns ("ok", row), ("conflict", current_row) or ("missing", None). A conflict means another save
+        landed first: the caller re-reads and tries again.
+        """
+        if self.stateless_reads and self.backend and coll not in self._STATELESS_ROUTING \
+                and callable(getattr(self.backend, "merge_document", None)):
+            with self.lock:
+                merged = self.backend.merge_document(
+                    coll, tenant_id, rid, {**patch, "id": rid, "tenant_id": tenant_id, "updated_at": now()},
+                    expect_fields=expect)
+                if merged is not None:
+                    self._invalidate_req_cache(tenant_id, coll)
+                    return "ok", dict(merged)
+            current = self.backend.get_document(coll, tenant_id, rid)
+            return ("conflict", current) if current else ("missing", None)
+        with self.lock:
+            for r in self.db[coll]:
+                if r.get("id") == rid and r.get("tenant_id") == tenant_id:
+                    if any(r.get(k) != v for k, v in expect.items()):
+                        return "conflict", dict(r)
+                    return "ok", self.update(coll, tenant_id, rid, patch)
+            return "missing", None
 
     def remove(self, coll: str, tenant_id: str, rid: str) -> bool:
         if self.stateless_reads and self.backend and coll not in self._STATELESS_ROUTING:

@@ -556,7 +556,8 @@ class PgBackend:
         return self._run(_read)
 
     def merge_document(self, collection: str, tenant_id: str, rid: str, patch: dict, *,
-                       expect_hash: str | None = None, require_live: bool = False) -> dict | None:
+                       expect_hash: str | None = None, require_live: bool = False,
+                       expect_fields: dict | None = None) -> dict | None:
         """Merge top-level fields into one tenant document in a single statement.
 
         Used for sessions: a stale copy on another instance cannot overwrite
@@ -575,6 +576,12 @@ class PgBackend:
             params.append(expect_hash)
         if require_live:
             sql += " and coalesce(doc->>'revoked_at', '0') in ('0', '', 'false')"
+        # 1.42.4 (review L4, across instances): compare-and-set. Each field in `expect_fields` must still hold
+        # its expected JSON value (None = absent) for the merge to apply. Equal JSON, not equal text.
+        for key, value in (expect_fields or {}).items():
+            sql += " and (doc -> %s::text) is not distinct from %s::jsonb"
+            params.append(str(key))
+            params.append(None if value is None else json.dumps(value))
         sql += " returning doc"
 
         def _write(conn):

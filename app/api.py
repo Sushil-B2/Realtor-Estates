@@ -14,6 +14,7 @@ Design invariants (enforced here, not in the UI):
 from __future__ import annotations
 
 import base64
+import copy
 import csv
 import datetime
 import hashlib
@@ -314,6 +315,10 @@ def in_quiet_hours(tenant: dict) -> tuple[bool, str]:
     mins = hour * 60 + minute
     inside = (mins >= start or mins < end) if start > end else (start <= mins < end)
     return inside, f"{start_raw}–{end_raw} {settings.get('timezone', 'Asia/Kolkata')} (now {hour:02d}:{minute:02d})"
+
+
+# 1.42.4 (review L4): how many times a contact save or undo re-reads after losing a compare-and-set.
+_HISTORY_ATTEMPTS = 5
 
 
 def out_contact(c: dict, ctx: Ctx, full: bool = False) -> dict:
@@ -1615,9 +1620,12 @@ def tenant_user_access(ctx: Ctx) -> dict:
         why = perm_mod.may_customise(ctx.tenant, {**ctx.user, "role": ctx.role}, target, widening)
         if why:
             raise ApiError(403, "FORBIDDEN_SCOPE", why)
-        ctx.require_step_up("role_change", uid)
         merged = {**existing, **wants}
         patch["permissions"] = {k: False for k, v in merged.items() if v is False}
+    if patch:
+        # 1.42.4 (review follow-up): a department change is an Owner change to a member, like a role change,
+        # so it takes the same fresh confirmation. Every refusal above runs first, so a refused change asks for nothing.
+        ctx.require_step_up("role_change", uid)
     saved = ctx.store.update("users", ctx.tid, uid, patch)
     if saved is None:
         raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
@@ -2040,9 +2048,6 @@ def contacts_get(ctx: Ctx) -> dict:
 def contacts_patch(ctx: Ctx) -> dict:
     ctx.require("records.edit")
     cid = ctx.params["cid"]
-    c = ctx.store.get("contacts", ctx.tid, cid)
-    if not c:
-        raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
     allowed = {"name", "city", "source", "stage", "requirement", "intent", "budget_min",
                "budget_max", "tags", "value", "language", "state", "gstin", "is_business"}
     patch = sec.pick(ctx.body, allowed)
@@ -2057,16 +2062,30 @@ def contacts_patch(ctx: Ctx) -> dict:
     patch = {k: (sec.clean(v, 200) if isinstance(v, str) else v) for k, v in patch.items()}
     patch["last_activity_at"] = now()
     changed = [k for k in patch if k != "last_activity_at"]
-    # Undo history (1.42.3): the values this save replaces, and the deal stages a stage change moves.
-    # The last five changes are kept, and erasure clears them.
-    # 1.42.4: a save that changes nothing adds no entry, so it cannot push real history out.
-    if changed:
-        prev_stages = {d["id"]: d.get("stage") for d in ctx.store.all("deals", ctx.tid)
-                       if d.get("contact_id") == cid} if "stage" in patch else {}
-        snap = {"at": now(), "by": ctx.user.get("email", ""), "before": {k: c.get(k) for k in changed},
-                "deal_stages": prev_stages}
-        patch["_history"] = [*(c.get("_history") or [])[-4:], snap]
-    updated = ctx.store.update("contacts", ctx.tid, cid, patch)
+    for _attempt in range(_HISTORY_ATTEMPTS):
+        c = ctx.store.get("contacts", ctx.tid, cid)
+        if not c:
+            raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+        this = dict(patch)
+        expect: dict = {}
+        # Undo history (1.42.3): the values this save replaces, and the deal stages a stage change moves.
+        # The last five changes are kept, and erasure clears them.
+        # 1.42.4: a save that changes nothing adds no entry, so it cannot push real history out.
+        # 1.42.4 (review L4): the new history is written only if the history is still the one just read.
+        if changed:
+            prev_stages = {d["id"]: d.get("stage") for d in ctx.store.all("deals", ctx.tid)
+                           if d.get("contact_id") == cid} if "stage" in patch else {}
+            snap = {"at": now(), "by": ctx.user.get("email", ""), "before": {k: c.get(k) for k in changed},
+                    "deal_stages": prev_stages}
+            this["_history"] = [*(c.get("_history") or [])[-4:], snap]
+            expect = {"_history": copy.deepcopy(c.get("_history"))}
+        status, updated = ctx.store.update_if("contacts", ctx.tid, cid, this, expect)
+        if status == "ok":
+            break
+        if status == "missing":
+            raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+    else:
+        raise ApiError(409, "CONFLICT_RETRY", "Another change to this contact was saved at the same moment. Send it again.")
     if "stage" in patch:
         for d in ctx.store.all("deals", ctx.tid):
             if d.get("contact_id") == cid:
@@ -2077,26 +2096,34 @@ def contacts_patch(ctx: Ctx) -> dict:
 
 @route("POST", r"/api/v1/contacts/(?P<cid>[\w]+)/undo", min_role="agent")
 def contacts_undo(ctx: Ctx) -> dict:
-    """Put back the values the last change replaced (1.42.3). Undo is itself a change and can be undone."""
+    """Put back the values the last change replaced (1.42.3). Undo is itself a change and can be undone.
+    1.42.4 (review L4): the history is taken and written back only if it has not changed since it was read."""
     ctx.require("records.undo")
     cid = ctx.params["cid"]
-    c = ctx.store.get("contacts", ctx.tid, cid)
-    if not c:
-        raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
-    if c.get("erased"):
-        raise ApiError(409, "ERASED", "This contact was erased under DPDP and cannot be changed.")
-    history = list(c.get("_history") or [])
-    if not history:
-        raise ApiError(409, "NOTHING_TO_UNDO", "There is no earlier change to undo.")
-    last = history.pop()
-    revert = {**(last.get("before") or {}), "_history": history, "last_activity_at": now()}
-    updated = ctx.store.update("contacts", ctx.tid, cid, revert)
+    for _attempt in range(_HISTORY_ATTEMPTS):
+        c = ctx.store.get("contacts", ctx.tid, cid)
+        if not c:
+            raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+        if c.get("erased"):
+            raise ApiError(409, "ERASED", "This contact was erased under DPDP and cannot be changed.")
+        history = list(c.get("_history") or [])
+        if not history:
+            raise ApiError(409, "NOTHING_TO_UNDO", "There is no earlier change to undo.")
+        last = history.pop()
+        revert = {**(last.get("before") or {}), "_history": history, "last_activity_at": now()}
+        status, updated = ctx.store.update_if("contacts", ctx.tid, cid, revert,
+                                              {"_history": copy.deepcopy(c.get("_history"))})
+        if status == "ok":
+            break
+        if status == "missing":
+            raise ApiError(404, "NOT_FOUND", "Contact not found in this workspace.")
+    else:
+        raise ApiError(409, "CONFLICT_RETRY", "Another change to this contact was saved at the same moment. Try again.")
     for did, stage in (last.get("deal_stages") or {}).items():
         if ctx.store.get("deals", ctx.tid, did):
             ctx.store.update("deals", ctx.tid, did, {"stage": stage})
     ctx.audit("contact.undone", cid, {"fields": sorted(last.get("before") or {})})
     return {"contact": out_contact(updated, ctx)}
-
 
 LEAD_RESTORE_DAYS = 15   # 1.41.6: the bin keeps a deleted lead for 15 days (was 60)
 _ARCHIVE_ONLY_FIELDS = ("deleted_at", "deleted_by", "delete_reason", "purge_after")
