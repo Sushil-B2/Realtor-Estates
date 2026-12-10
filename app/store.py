@@ -1762,7 +1762,9 @@ class Store:
             "funnel": [
                 {"stage": "Captured", "count": len(contacts)},
                 {"stage": "Consented", "count": consented},
+                {"stage": "AI-qualified", "count": len([c for c in contacts if c.get("stage") in ("qualified", "site_visit", "negotiation", "won")])},
                 {"stage": "Site visit", "count": len(visits)},
+                {"stage": "Negotiation", "count": len([c for c in contacts if c.get("stage") in ("negotiation", "won")])},
                 {"stage": "Booked", "count": len(won)},
             ],
             "sources": sources,
