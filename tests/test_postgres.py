@@ -24,6 +24,8 @@ that deliberately provoke errors therefore run against their own instance.
 """
 from __future__ import annotations
 
+import contextlib
+import secrets
 import json
 import os
 import shutil
@@ -312,8 +314,33 @@ def test_audit_tampering_is_rejected(backend):
     assert any(r.get("id") == marker for r in rows), "the audit row disappeared"
 
 
+@contextlib.contextmanager
+def _fresh_database(url: str):
+    """A new, empty database on the same server, dropped afterwards. The seed runs only on an empty database;
+    the module's shared database already holds rows from earlier tests (1.42.4)."""
+    name = "re_restart_" + secrets.token_hex(4)
+    parts = urllib.parse.urlsplit(url)
+    admin = psycopg.connect(dbmod.normalise_dsn(url), autocommit=True, prepare_threshold=None, connect_timeout=25)
+    try:
+        try:
+            admin.execute(f'create database "{name}"')
+        except Exception as exc:  # noqa: BLE001 - no CREATE DATABASE rights (e.g. Neon branch role)
+            pytest.skip(f"cannot create a scratch database here: {exc.__class__.__name__}")
+        yield urllib.parse.urlunsplit(parts._replace(path="/" + name))
+    finally:
+        try:
+            admin.execute(f'drop database if exists "{name}" with (force)')
+        finally:
+            admin.close()
+
+
 def test_store_runs_on_postgres_and_survives_a_restart(pg_url, tmp_path):
     """End-to-end: seed → write → new process → same data, and no JSON copy."""
+    with _fresh_database(pg_url) as fresh_url:
+        _restart_check(fresh_url, tmp_path)
+
+
+def _restart_check(url, tmp_path):
     smoke = tmp_path / "smoke.py"
     smoke.write_text(
         "import json, sys\n"
@@ -329,7 +356,7 @@ def test_store_runs_on_postgres_and_survives_a_restart(pg_url, tmp_path):
             [sys.executable, str(smoke)],
             capture_output=True,
             text=True,
-            env=_env(pg_url, RE_DATA_DIR=str(tmp_path)),
+            env=_env(url, RE_DATA_DIR=str(tmp_path)),
             timeout=120,
         )
         assert proc.returncode == 0, proc.stderr[-1500:]

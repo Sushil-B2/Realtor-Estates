@@ -140,6 +140,7 @@ def test_mandate_creates_the_provider_plan_once_and_starts_the_subscription(wire
     assert sub["mode"] == "mandate" and sub["status"] == "awaiting_approval"
     assert sub["provider_subscription_id"] == "sub_1" and sub["plan_id"] == "pln_1"
     assert json.loads(transport.calls[1][3])["notes"]["workspace"] == KID
+    assert json.loads(transport.calls[1][3])["plan_id"] == "plan_9"   # the subscription uses the stored provider plan
 
 
 def test_a_second_start_reuses_the_stored_provider_plan(wired):

@@ -305,9 +305,51 @@ def test_a_manager_cannot_change_a_peers_department_or_their_own(workspace):
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
     status, body, _ = manager.call("PATCH", f"/api/v1/tenant/users/{mgr['user']['id']}/access", {"department": "hr"})
     assert status == 403
-    # the Owner may, and the change is kept
-    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{peer['user']['id']}/access", {"department": "hr"})
+    # the Owner may, with a fresh confirmation (1.42.4 review follow-up), and the change is kept
+    pid = peer["user"]["id"]
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{pid}/access", {"department": "hr"},
+                             headers=step_up_headers(s, "role_change", pid, password="Child@Pass12345"))
     assert status == 200 and body["user"]["department"] == "hr"
+
+
+def test_a_department_change_needs_a_fresh_confirmation_and_a_refused_one_asks_for_none(workspace):
+    """1.42.4 review follow-up: a department change is an Owner change, so it takes the role-change confirmation.
+    A refusal (a Manager, or self) comes first, so it never asks for a confirmation."""
+    tid, name, s = workspace
+    _, peer = _new_member(s, "peer.step@team.example", "manager")
+    pid = peer["user"]["id"]
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{pid}/access", {"department": "sales"})
+    assert status == 423 and body["error"]["code"] == "STEP_UP_REQUIRED", body
+    ticket = step_up_headers(s, "role_change", pid, password="Child@Pass12345")
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{pid}/access", {"department": "sales"}, headers=ticket)
+    assert status == 200 and body["user"]["department"] == "sales"
+    # the ticket is single-use: the same header cannot approve a second change
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{pid}/access", {"department": "hr"}, headers=ticket)
+    assert status == 423 and body["error"]["code"] == "STEP_UP_REPLAYED", body
+    status, body, _ = s.call("PATCH", f"/api/v1/tenant/users/{pid}/access", {"department": "marketing"})
+    assert status == 423 and body["error"]["code"] == "STEP_UP_REQUIRED"
+
+
+def test_a_workspace_owner_sets_only_its_own_payment_gateway(owner, workspace):
+    """Only the workspace Owner sets up payment gateways (standing rule). The Super Admin's root gateway
+    is the Super Admin's own; a workspace owner's save lands on that workspace and leaves the root alone."""
+    tid, name, s = workspace
+    values = {"payment_link": "https://pay.example.test/child-page", "thanks_url": "https://site.example.test/thanks",
+              "webhook_secret": "child-webhook-pass-123"}
+    root_before = owner.call("GET", "/api/v1/payment-gateway")[1]["current"]
+    status, body, _ = s.call("PUT", "/api/v1/payment-gateway", {"provider": "custom", "values": values},
+                             headers=step_up_headers(s, "payment_gateway", "custom", password="Child@Pass12345"))
+    assert status == 200, body
+    assert s.call("GET", "/api/v1/payment-gateway")[1]["current"]["provider"] == "custom"
+    assert owner.call("GET", "/api/v1/payment-gateway")[1]["current"] == root_before
+    # and a Manager of that workspace still cannot touch it
+    _new_member(s, "mgr.gw@team.example", "manager")
+    manager = Session()
+    manager.login("mgr.gw@team.example", PW)
+    assert manager.call("PUT", "/api/v1/payment-gateway", {"provider": "custom", "values": values})[0] == 403
+    assert manager.call("POST", "/api/v1/payment-gateway/disconnect")[0] == 403
+    s.call("POST", "/api/v1/payment-gateway/disconnect", headers=step_up_headers(s, "payment_gateway", "disconnect",
+                                                                                  password="Child@Pass12345"))
 
 
 def test_only_the_owner_changes_a_role(workspace):
