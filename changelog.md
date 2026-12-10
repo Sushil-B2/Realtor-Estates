@@ -38,7 +38,7 @@
 - Fixed: `tests/test_sessions.py::test_a_token_without_a_session_is_refused` depended on order. Epochs live in
   each process's memory, and an MFA reset in an earlier test bumped the owner's epoch, so the test's own token
   was refused for the epoch before the `sid` check ran. The test now signs its legacy token at a far-future epoch.
-- Tests: `tests/test_billing_route.py` (17): the in-process `POST …/billing` route (refusals, plan reuse, discount
+- Tests: `tests/test_billing_route.py` (16): the in-process `POST …/billing` route (refusals, plan reuse, discount
   and the signed Razorpay subscription webhook, including a duplicate and a wrong amount). It runs in-process
   because the live server cannot take monkeypatches.
 
@@ -52,6 +52,25 @@
 - Changed: agents do not undo by default. The Owner turns undo on for agents in the permission table.
 - Fixed: a save that changes nothing adds no undo entry, so it cannot push real history out.
 - Tests: `tests/test_team_permissions.py` (31). Nine of the new tests fail on 1.42.3, which shows they cover the fixes.
+
+### Review follow-up (step 3 review, the last open items)
+
+- Decided: departments stay labels on a sign-in. Making them ranks is dropped (Owner, this round).
+- Changed: a department change asks for the same fresh confirmation as a role change (`role_change`). It was
+  Owner-only with no confirmation. Every refusal (Owner, self, rank) is checked first, so a refused change asks for nothing.
+- Fixed (L4): a contact save and an undo read, and write their undo entry, under one store lock. Two saves at the
+  same moment both keep their entries; before, one could drop the other's. Across several server instances on
+  Postgres, the save and undo now write only if the undo history is still the one just read (a database-level
+  compare-and-set, `Store.update_if`, `merge_document(expect_fields=…)`). A save that loses the race re-reads and
+  tries again (up to five times, then 409 `CONFLICT_RETRY`). Stateless writes merge the changed fields in the
+  database, so a stale copy no longer overwrites other fields. Tested against a local PostgreSQL 17 (disposable
+  database): `tests/test_postgres_contact_history.py`. Before this, two instances lost one undo entry.
+- Checked: the Super Admin cannot set another workspace's payment gateway. The gateway routes act only on the caller's
+  own workspace and need the Owner role. A live test shows a workspace Owner's save leaves the Super Admin's gateway
+  unchanged, and a Manager is refused. The Super Admin's own (root) gateway is theirs, as PRD 11.2 says.
+- Tests: `tests/test_team_permissions.py` (38; was 36). New `tests/test_contact_history.py` (3): two overlapping
+  saves, three overlapping saves, and two overlapping undos. Each runs in-process with a slow read; without the lock
+  the two-save and two-undo tests fail.
 
 ## 1.42.3 — 2026-12-07 (Team roles and permission table)
 

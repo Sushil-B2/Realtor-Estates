@@ -6,7 +6,7 @@ lawful lead extraction, funnels + public website, social scheduling, paid campai
 forecasting, and a security operations console with an offensive verification agent.
 
 > **Status:** working vertical slice — real server, real crypto, real guardrails, seeded demo tenant.
-> Not a mock-up: 343 API routes, 723 test functions (925 collected cases), 53 external red-team checks, 37 live proof scripts,
+> Not a mock-up: 343 API routes, 723 test functions (960 collected cases), 53 external red-team checks, 37 live proof scripts,
 > an adversarial testing agent with a hard policy gate, and no mandatory third-party runtime dependency
 > (`psycopg` only when the store runs on Postgres — which the demo now does).
 
@@ -43,7 +43,7 @@ Second tenant for isolation testing: `owner@metrorealty.app` / `Metro@12345!`.
 Public surfaces: **`/f/nanded-plots`** (funnel) and **`/site`** (brochure website) — both server-rendered, no JS needed.
 
 ```bash
-python3 -m pytest tests/ -q                 # 447 collected (API, vertical, taxonomy, automations, Postgres, RLS, security, MFA)
+python3 -m pytest tests/ -q                 # 960 collected (API, vertical, taxonomy, automations, Postgres, RLS, security, MFA)
 python3 scripts/doc_facts.py --check        # fail if any doc quotes a stale count
 python3 sentinel/agent.py --self-test       # the testing agent's policy gate refuses destructive actions
 npm run build                               # compile + JS parse + tests + secret scan
@@ -167,8 +167,8 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 |---|---|---|
 | API routes | `app/api.py` | **343** |
 | Collections | `app/store.py` | **35** |
-| Test functions | `tests/` (69 files) | **870** |
-| Test cases collected | `pytest --collect-only` | **925** |
+| Test functions | `tests/` (71 files) | **879** |
+| Test cases collected | `pytest --collect-only` | **960** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |
