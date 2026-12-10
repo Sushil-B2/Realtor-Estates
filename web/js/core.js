@@ -639,6 +639,14 @@ const WORKSPACES = [
     ],
   },
   {
+    // Super Admin only: approve, suspend, restore and bill business workspaces (docs/01 section 11).
+    // Control fields only; never leads or contacts.
+    id: 'superadmin', group: 'Setup', label: 'Super Admin', icon: 'crown', defaultRoute: 'superadmin', superOnly: true,
+    tabs: [
+      { id: 'superadmin', label: 'Workspaces & billing', icon: 'crown', superOnly: true, hint: 'Approve, suspend, restore and bill each business workspace.' },
+    ],
+  },
+  {
     id: 'settings', group: 'Setup', label: 'Settings', icon: 'settings', defaultRoute: 'settings',
     tabs: [
       { id: 'settings', label: 'My account', icon: 'user', hint: 'Your sign-in, your devices and how the app looks.' },
@@ -652,12 +660,16 @@ const WORKSPACES = [
   },
 ];
 
+function isSuperAdmin() {
+  return !!(RE.state && RE.state.me && RE.state.me.super_admin);
+}
+
 function visibleTabs(ws, role = currentRole()) {
-  return ws.tabs.filter((t) => roleAllows(t.minRole, role));
+  return ws.tabs.filter((t) => roleAllows(t.minRole, role) && (!t.superOnly || isSuperAdmin()));
 }
 
 function visibleWorkspaces(role = currentRole()) {
-  return WORKSPACES.filter((w) => roleAllows(w.minRole, role) && visibleTabs(w, role).length > 0);
+  return WORKSPACES.filter((w) => (!w.superOnly || isSuperAdmin()) && roleAllows(w.minRole, role) && visibleTabs(w, role).length > 0);
 }
 
 function workspaceForRoute(routeName) {

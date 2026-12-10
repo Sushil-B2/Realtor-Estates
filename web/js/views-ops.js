@@ -69,7 +69,7 @@ RE.views.dashboard = async () => {
         <div class="card-head"><h2>Today</h2><span class="chip green">Live</span></div>
         <div class="card-body">
           ${[
-            ['Site visits booked', ov.today.site_visits_booked, 'target 8'],
+            ['Site visits booked', ov.today.site_visits_booked, 'today'],
             ['AI calls made', ov.today.ai_calls_placed, ''],
             ['WhatsApp messages sent', ov.today.whatsapp_sent, 'approved texts'],
             ['Price holds expiring', ov.today.holds_expiring, 'act now'],
@@ -78,8 +78,8 @@ RE.views.dashboard = async () => {
             <span class="muted small">${esc(l)}</span><span class="spacer"></span>
             <span class="b num">${esc(v)}</span><span class="xs muted" style="width:70px;text-align:right">${esc(m)}</span></div>`).join('')}
           <div class="divider"></div>
-          <div class="row small"><span class="muted">Usual first reply</span><span class="spacer"></span><span class="b">${k.median_first_response_s}s</span></div>
-          <div class="row small" style="margin-top:6px"><span class="muted">Chats answered by AI</span><span class="spacer"></span><span class="b">${pct(k.ai_handled_pct)}</span></div>
+          <div class="row small"><span class="muted">Usual first reply</span><span class="spacer"></span><span class="b">${k.median_first_response_s == null ? '—' : k.median_first_response_s + 's'}</span></div>
+          <div class="row small" style="margin-top:6px"><span class="muted">Chats answered by AI</span><span class="spacer"></span><span class="b">${k.ai_handled_pct == null ? '—' : pct(k.ai_handled_pct)}</span></div>
         </div>
       </div>
     </div>
@@ -155,11 +155,16 @@ RE.views.dashboard = async () => {
 };
 
 function kpiCard(label, value, delta, spark, meta, color) {
-  const up = Number(delta) >= 0;
+  // delta is null when there is no earlier period to compare with: show no change arrow.
+  const hasDelta = delta !== null && delta !== undefined && Number.isFinite(Number(delta));
+  const up = hasDelta && Number(delta) >= 0;
+  const change = hasDelta
+    ? `<span class="${up ? 'delta-up' : 'delta-down'}">${up ? '▲' : '▼'} ${Math.abs(Number(delta)).toFixed(1)}%</span>`
+    : '';
   return `<div class="card kpi">
     <div class="kpi-label">${esc(label)}</div>
     <div class="kpi-value num">${esc(value)}</div>
-    <div class="kpi-meta"><span class="${up ? 'delta-up' : 'delta-down'}">${up ? '▲' : '▼'} ${Math.abs(Number(delta)).toFixed(1)}%</span><span>${esc(meta)}</span></div>
+    <div class="kpi-meta">${change}<span>${esc(meta)}</span></div>
     ${sparkline(spark, color)}
   </div>`;
 }

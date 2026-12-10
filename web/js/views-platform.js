@@ -957,6 +957,17 @@ ${g.pii && g.pii.length ? 'PII DETECTED\n' + esc(g.pii.map((p) => `- ${p.type} (
   } catch (_) {}
 };
 
+/* ------------------------------ super admin ------------------------------ */
+// The Super Admin's own screen. It reuses the owner page, which shows the
+// workspace and billing section only to the Super Admin.
+RE.views.superadmin = async () => {
+  if (!isSuperAdmin()) {
+    return { title: 'Super Admin', crumb: 'restricted', html: `<div class="card card-pad"><h2>Super Admin access required</h2><p class="muted small">Only the Super Admin can open this page.</p></div>` };
+  }
+  const page = await RE.views.owner();
+  return { ...page, title: 'Super Admin', crumb: 'workspaces you run · control fields only' };
+};
+
 /* ------------------------------ owner controls --------------------------- */
 RE.views.owner = async () => {
   const me = RE.state.me;

@@ -466,9 +466,9 @@ RE.views.analytics = async () => {
     </div>
 
     <div class="grid g-4" style="margin-bottom:14px">
-      ${kpiCard('Leads · 30d', fmtNum(ov.kpi.leads_30d), 6.2, s.leads.slice(-8), 'vs prior', '#4f46e5')}
-      ${kpiCard('Pipeline', fmtMoney(ov.kpi.pipeline_value), 11.4, s.revenue.slice(-8), `${ov.kpi.open_deals} open deals`, '#0e7490')}
-      ${kpiCard('Booked value', fmtMoney(ov.kpi.won_value), 9.1, s.bookings.slice(-8), 'won stage', '#059669')}
+      ${kpiCard('Leads · 30d', fmtNum(ov.kpi.leads_30d), null, s.leads.slice(-8), 'last 30 days', '#4f46e5')}
+      ${kpiCard('Pipeline', fmtMoney(ov.kpi.pipeline_value), null, s.revenue.slice(-8), `${ov.kpi.open_deals} open deals`, '#0e7490')}
+      ${kpiCard('Booked value', fmtMoney(ov.kpi.won_value), null, s.bookings.slice(-8), 'won stage', '#059669')}
       ${kpiCard(`Forecast +${horizon}M`, fmtNum(last.value), ((last.value - fc.history[fc.history.length - 1]) / Math.max(1, fc.history[fc.history.length - 1])) * 100, fc.forecast.next.map((p) => p.value), `${metric}`, '#7c3aed')}
     </div>
 
@@ -521,7 +521,7 @@ RE.views.analytics = async () => {
           ${s.funnel.map((f, i, arr) => barRow(f.stage, f.count, arr[0].count, ['#4f46e5','#6366f1','#818cf8','#22d3ee','#10b981','#059669'][i])).join('')}
           <div class="divider"></div>
           <div class="row small"><span class="muted">Consent gap</span><span class="spacer"></span><b class="delta-down">${esc(ov.kpi.consent_gap)}</b></div>
-          <div class="row small" style="margin-top:6px"><span class="muted">Median first response</span><span class="spacer"></span><b>${esc(ov.kpi.median_first_response_s)}s</b></div>
+          <div class="row small" style="margin-top:6px"><span class="muted">Median first response</span><span class="spacer"></span><b>${ov.kpi.median_first_response_s == null ? '—' : esc(ov.kpi.median_first_response_s) + 's'}</b></div>
         </div>
       </div>
     </div>
