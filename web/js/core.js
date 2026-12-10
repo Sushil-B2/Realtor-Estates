@@ -1224,7 +1224,7 @@ function renderAuth(mode = 'login') {
           </div>
           <div class="row wrap" style="margin-top:12px;justify-content:space-between">
             <a href="/cp.html">Partner sign-in →</a>
-            <a href="/site" target="_blank" rel="noopener">Public website →</a>
+            <a href="https://realtor-estates-property-ngp.vercel.app/" target="_blank" rel="noopener">Public website →</a>
           </div>
         </div>` : '<div class="demo-creds">Just looking? Choose <b>Sign in</b> above to try the demo.</div>'}
         <p class="auth-note">We only contact buyers who said yes. AI helpers always say they are AI.</p>
