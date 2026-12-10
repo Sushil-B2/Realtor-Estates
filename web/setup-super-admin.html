@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Set up the Super Admin — Realtor Estates</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #0f1115; color: #f2f4f7; }
+    main { max-width: 480px; margin: 48px auto; padding: 0 20px; }
+    h1 { font-size: 28px; margin: 0 0 8px; }
+    p { line-height: 1.5; color: #c9ced6; }
+    label { display: block; margin: 16px 0 6px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid #3a404b; background: #171a21; color: #f2f4f7; font-size: 16px; }
+    button { margin-top: 24px; width: 100%; min-height: 48px; border: 0; border-radius: 12px; background: #2f7cf6; color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    #result { margin-top: 20px; padding: 14px; border-radius: 12px; display: none; }
+    #result.ok { display: block; background: #12301f; color: #bff5d0; }
+    #result.err { display: block; background: #3a1717; color: #ffc9c9; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Set up the Super Admin</h1>
+    <p>This page works once. Enter the setup code given to you by the operator, then your details.
+       After the Super Admin is created, this page stops working.</p>
+    <form id="setup-form" autocomplete="off">
+      <label for="setup_code">Setup code</label>
+      <input id="setup_code" name="setup_code" type="password" required>
+      <label for="org_name">Business name</label>
+      <input id="org_name" name="org_name" type="text" maxlength="80" required>
+      <label for="name">Your name</label>
+      <input id="name" name="name" type="text" maxlength="80" required>
+      <label for="email">Work email</label>
+      <input id="email" name="email" type="email" maxlength="254" required>
+      <label for="password">Password (at least 10 characters)</label>
+      <input id="password" name="password" type="password" minlength="10" required>
+      <button id="submit" type="submit">Create the Super Admin</button>
+    </form>
+    <div id="result" role="status"></div>
+  </main>
+  <script src="/js/setup-super-admin.js"></script>
+</body>
+</html>
