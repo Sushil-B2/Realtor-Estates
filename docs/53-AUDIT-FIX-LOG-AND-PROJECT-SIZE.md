@@ -780,7 +780,7 @@ Sales, Marketing, HR) needs a decision first.
 Decisions of 2026-12-07 (Owner's answers):
 - Hierarchy: Owner > Manager > Agent > Viewer. Admin is removed. Manager holds the rights Admin had, except
   the items below that the Owner kept.
-- Departments are labels, not ranks. Only the Owner changes a department.
+- Departments are labels, not ranks. Making them ranks is dropped (Owner, this round). Only the Owner changes a department.
 - Existing Admin accounts read as Manager (`permissions.normalise_role`, the token and `me` paths, the server
   session check, and the MCP rank). No database rewrite. Not checked against the live Neon data.
 
@@ -815,6 +815,17 @@ Provider plan keys: the 1.42.1 bare keys are dropped on save (never read). One n
 provider after deploy. See `reviews/step2-readback-2026-12-07.md`.
 
 Undo history (step 3 review L3): a live test shows `_history` is absent from the contact view and the DSR export.
+
+Review follow-up (step 3 review, last open items):
+- A department change takes the `role_change` confirmation, asked after the refusal checks (`tenant_user_access`).
+- L4: `contacts_patch` and `contacts_undo` write their undo history only if it is unchanged since it was read
+  (`Store.update_if`; on Postgres a conditional `UPDATE` in `merge_document`). A lost race re-reads, up to five
+  times. Covered in-process (`tests/test_contact_history.py`) and across two instances on PostgreSQL
+  (`tests/test_postgres_contact_history.py`, disposable database). The Postgres restart test now uses its own
+  database, because the shared test database held rows from earlier tests and skipped the seed.
+- Super Admin and gateways: the gateway routes act on the caller's own workspace and need the Owner. A live test
+  (`test_a_workspace_owner_sets_only_its_own_payment_gateway`) shows the root gateway is untouched by a workspace save.
+- Tests: `tests/test_contact_history.py` (new, 3 in-process race tests); `tests/test_team_permissions.py` (38).
 
 Billing route and webhook (step 2): `tests/test_billing_route.py` (17) calls `POST …/billing` in-process, because the
 live server cannot take monkeypatches. The Razorpay subscription webhook records activation, pending, paused and

@@ -270,7 +270,7 @@ section 16 are superseded by 11.2 and 11.3 once built).*
 | Workspace | A business that bought a workspace | Its own team, leads, contacts, payments to its own customers, and its own keys. |
 | Inside a workspace | **Owner** | Full control of the workspace. Sets up its own payment gateway and keys. Creates, suspends and restores team members. |
 | Inside a workspace | **Manager** (carries the rights Admin had; Admin is removed from the workspace, 1.42.4) | Create Agent and Viewer sign-in accounts for their team and departments. Edit, delete, revoke, restore and undo leads and contacts, within the limits the Owner sets. Only the Owner creates a Manager, and only the Owner changes a role or a department. A Manager cannot pay partners, set up SSO, OAuth apps or white-label, or set up payment gateways. |
-| Inside a workspace | **Sales**, **Marketing**, **HR**, other departments | Work in their own areas, within the rules the Owner sets. Departments are labels on a sign-in (Owner's decision, 2026-12-07). Their exact permission table is drafted in build step 3. |
+| Inside a workspace | **Sales**, **Marketing**, **HR**, other departments | Work in their own areas, within the rules the Owner sets. Departments are labels on a sign-in, not ranks (ranks dropped). Their exact permission table is drafted in build step 3. |
 
 The Super Admin has no access to a workspace's leads, contacts or team except through the
 impersonation rules in 11.5.
@@ -295,7 +295,7 @@ impersonation rules in 11.5.
 - The Owner enters its own payment gateway keys and secrets (BYOK) to collect from its own customers. Providers in the current build: Razorpay, Stripe, PhonePe and "another provider" (see `docs/53` section 20).
 - The Owner suspends and restores its own staff. The Super Admin cannot suspend a team member directly.
 - The Owner creates Manager accounts. The Owner and Manager create Agent and Viewer accounts for the team and departments. Admin is removed from the workspace hierarchy (1.42.4).
-- **Owner only (1.42.4):** changing a team member's role or department, partner payouts (`pay_partner`), enterprise SSO config (read and write), OAuth apps (read and write), white-label settings (read and write), and payment gateway set-up.
+- **Owner only (1.42.4):** changing a team member's role or department (a department change also takes a fresh confirmation, as a role change does), partner payouts (`pay_partner`), enterprise SSO config (read and write), OAuth apps (read and write), white-label settings (read and write), and payment gateway set-up.
 - Lead and contact actions (edit, delete, revoke, restore, undo) follow the table in 11.1. Every action is audit-logged.
 
 ### 11.4 BYOK for third-party services
@@ -356,5 +356,4 @@ End users enter their own keys and secrets in the app. Everything else is built 
 
 - Confirm the exact JEV AI endpoint and key format.
 - Confirm WhatsApp template approval and opt-in flow.
-- Confirm the Sales and department permission rules (build step 3).
 - Confirm the DPDP effective date with counsel.
