@@ -116,7 +116,7 @@ function connLlmCard(connectors) {
       ${isOwner ? `<button class="btn sm" data-act="conn-llm-test" data-id="${esc(r.id)}">Test again</button>
         <button class="btn sm" data-act="conn-llm-remove" data-id="${esc(r.id)}">Remove</button>` : ''}
     </div>`;
-  }).join('') : '<div class="empty">No AI key yet.</div>';
+  }).join('') : `<div class="empty">No AI key yet. ${isOwner ? 'Click <b>Add an AI key</b> below. It is stored on the server and never shown again.' : 'Ask the workspace owner to add one.'}</div>`;
   return `<div class="card card-pad" style="margin-bottom:16px">
     <div class="card-head"><h2>AI (LLM) keys</h2><span class="sub">Claude, ChatGPT or Gemini. Only the owner can add or change these.</span></div>
     <div class="card-body">${list}
@@ -513,7 +513,7 @@ RE.views.integrations = async () => {
             <div class="row" style="margin-top:5px"><span class="chip grey xs">${esc(w.secret_hint)}</span>
               ${(w.events || []).map((e) => `<span class="chip blue xs">${esc(e)}</span>`).join('')}<span class="spacer"></span>
               <span class="chip ${w.active ? 'green' : 'grey'} xs">${w.active ? 'active' : 'off'}</span></div>
-          </div>`).join('') || '<div class="empty">No outbound webhooks configured.</div>'}
+          </div>`).join('') || '<div class="empty">No outbound webhooks yet. Click <b>Outbound</b> above to add one.</div>'}
           <div class="divider"></div>
           <h3>Recently sent</h3>
           <div style="margin-top:8px">${(wh.deliveries || []).map((d) => `<div class="row xs" style="padding:5px 0">
