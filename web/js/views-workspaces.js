@@ -94,6 +94,108 @@ async function saveHome() {
   } catch (_) {}
 }
 
+/* Phase 1 redesign (Dec 2026): Arrange mode lets each person drag Today cards or
+   move them with buttons (keyboard and touch friendly), show or hide them, and
+   reset them. Every change is saved to the account, not the browser. */
+function arrangeWrap(id, html, hidden) {
+  const name = esc(HOME_CARD_NAMES[id] || id);
+  const bar = `<div class="tq-arrange" data-card-bar="${id}">
+    <span class="tq-grip" draggable="true" data-drag="${id}" aria-hidden="true">&#8942;&#8942; Drag</span>
+    <span class="tq-arr-name">${name}${hidden ? ' <span class="chip xs">Hidden</span>' : ''}</span>
+    <span class="tq-arr-btns">
+      <button type="button" class="btn sm" data-act="home-step" data-id="${id}" data-dir="-1" aria-label="Move ${name} up">Up</button>
+      <button type="button" class="btn sm" data-act="home-step" data-id="${id}" data-dir="1" aria-label="Move ${name} down">Down</button>
+      <button type="button" class="btn sm" data-act="home-hide" data-id="${id}" aria-label="${hidden ? 'Show' : 'Hide'} ${name}">${hidden ? 'Show' : 'Hide'}</button>
+    </span>
+  </div>`;
+  const i = html.indexOf('>') + 1;
+  const head = html.slice(0, i).replace('class="tq-sec"', `class="tq-sec tq-arranging${hidden ? ' tq-hidden' : ''}" data-card="${id}"`);
+  return head + bar + html.slice(i);
+}
+
+async function saveHomeLayout(layout, focusSel = '') {
+  try {
+    const res = await api('/api/v1/me/home-layout', { method: 'PUT', body: layout });
+    if (RE.state.me && RE.state.me.user) RE.state.me.user.home_layout = res.home_layout;
+  } catch (_) { return; }
+  await route({ force: true });
+  if (focusSel) { const el = document.querySelector(focusSel); if (el) el.focus(); }
+}
+
+async function moveHomeCard(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return;
+  const layout = homeLayout();
+  const order = layout.order.filter((x) => x !== fromId);
+  const from = layout.order.indexOf(fromId);
+  const to = order.indexOf(toId);
+  const at = from < layout.order.indexOf(toId) ? to + 1 : to;
+  order.splice(at, 0, fromId);
+  await saveHomeLayout({ order, hidden: layout.hidden }, `[data-drag="${fromId}"]`);
+}
+
+let homeDragId = null;
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('dragstart', (e) => {
+    const g = e.target.closest && e.target.closest('.tq-grip[data-drag]');
+    if (!g) return;
+    homeDragId = g.dataset.drag;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', homeDragId);
+    const sec = document.querySelector(`.tq-sec[data-card="${homeDragId}"]`);
+    if (sec) sec.classList.add('tq-dragging');
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!homeDragId || !e.target.closest) return;
+    const sec = e.target.closest('.tq-sec[data-card]');
+    if (!sec) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.tq-drop-over').forEach((el) => { if (el !== sec) el.classList.remove('tq-drop-over'); });
+    sec.classList.add('tq-drop-over');
+  });
+  document.addEventListener('drop', (e) => {
+    if (!homeDragId || !e.target.closest) return;
+    const from = homeDragId;
+    homeDragId = null;
+    const sec = e.target.closest('.tq-sec[data-card]');
+    document.querySelectorAll('.tq-dragging, .tq-drop-over').forEach((el) => el.classList.remove('tq-dragging', 'tq-drop-over'));
+    if (!sec) return;
+    e.preventDefault();
+    moveHomeCard(from, sec.dataset.card);
+  });
+  document.addEventListener('dragend', () => {
+    homeDragId = null;
+    document.querySelectorAll('.tq-dragging, .tq-drop-over').forEach((el) => el.classList.remove('tq-dragging', 'tq-drop-over'));
+  });
+}
+
+RE.actions['home-arrange'] = () => {
+  RE.state.arrangeHome = !RE.state.arrangeHome;
+  route({ force: true }).then(() => {
+    const btn = document.querySelector('[data-act="home-arrange"]');
+    if (btn) btn.focus();
+  });
+};
+
+RE.actions['home-step'] = (el) => {
+  const id = el.dataset.id;
+  const dir = Number(el.dataset.dir);
+  const layout = homeLayout();
+  const i = layout.order.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= layout.order.length) return;
+  const order = [...layout.order];
+  [order[i], order[j]] = [order[j], order[i]];
+  saveHomeLayout({ order, hidden: layout.hidden }, `[data-act="home-step"][data-id="${id}"][data-dir="${dir}"]`);
+};
+
+RE.actions['home-hide'] = (el) => {
+  const id = el.dataset.id;
+  const layout = homeLayout();
+  const hidden = layout.hidden.includes(id) ? layout.hidden.filter((x) => x !== id) : [...layout.hidden, id];
+  saveHomeLayout({ order: layout.order, hidden }, `[data-act="home-hide"][data-id="${id}"]`);
+};
+
 RE.actions['home-customise'] = () => {
   homeDraft = homeLayout();
   modal({
@@ -215,10 +317,15 @@ RE.views.dashboard = async () => {
 
   // Order and hide by the person's saved layout. Empty optional cards ('') are dropped.
   const layout = homeLayout();
+  const arranging = !!RE.state.arrangeHome;
   const idOf = (html) => { const m = /id="(tq-[a-z]+)"/.exec(html || ''); return m ? m[1] : ''; };
   const shownSections = layout.order
-    .filter((id) => !layout.hidden.includes(id))
-    .map((id) => sections.find((s) => idOf(s) === id))
+    .filter((id) => arranging || !layout.hidden.includes(id))
+    .map((id) => {
+      const html = sections.find((s) => idOf(s) === id);
+      if (!html) return '';
+      return arranging ? arrangeWrap(id, html, layout.hidden.includes(id)) : html;
+    })
     .filter(Boolean);
   const nothing = !toReply && !lateTasks.length && !visitsToday.length && !(tq.hot_count) && !(tq.waiting_count) && !(tq.missed_count) && !laterTasks.length;
   const chip = (target, tone, n, text) => `<button type="button" class="tq-chip" data-act="scroll-to" data-target="${target}"><span class="tdot ${tone}" aria-hidden="true"></span><b>${fmtNum(n)}</b> ${esc(text)}</button>`;
@@ -227,18 +334,20 @@ RE.views.dashboard = async () => {
     crumb: '',
     html: `
     <div class="page-head"><div><h1>Today</h1></div>
-      <div class="actions"><button class="btn" data-act="home-customise">${icon('settings')}Customise</button><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div></div>
+      <div class="actions"><button type="button" class="btn ${arranging ? 'primary' : ''}" data-act="home-arrange" aria-pressed="${arranging ? 'true' : 'false'}">${icon('settings')}${arranging ? 'Done arranging' : 'Arrange'}</button><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div></div>
     <div class="tq">
       <section class="tq-hello" aria-label="Summary">
         <h2>${esc(greetingWord())}${firstName ? `, ${esc(firstName)}` : ''}</h2>
         <p class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
-        ${nothing ? '<p class="tq-allclear">All clear. Nothing needs you right now.</p>' : `<div class="tq-chips">
-          ${chip('tq-reply', 'red', toReply, toReply === 1 ? 'to reply' : 'to reply')}
+        ${nothing ? '<p class="tq-allclear">All clear. Nothing needs you right now.</p>' : ''}
+      </section>
+      ${nothing ? '' : `<nav class="tq-jump" aria-label="Jump to a part of Today">
+          ${chip('tq-reply', 'red', toReply, 'to reply')}
           ${chip('tq-visits', 'blue', visitsToday.length, visitsToday.length === 1 ? 'visit today' : 'visits today')}
           ${chip('tq-hot', 'green', tq.hot_count || 0, (tq.hot_count || 0) === 1 ? 'hot lead' : 'hot leads')}
           ${chip('tq-wait', 'amber', tq.waiting_count || 0, (tq.waiting_count || 0) === 1 ? 'deal waiting' : 'deals waiting')}
-        </div>`}
-      </section>
+        </nav>`}
+      ${arranging ? `<div class="tq-arrange-foot"><p class="small muted" style="margin:0">Drag a card by its "Drag" bar, or use Up and Down. Hidden cards stay here so you can show them again. Your layout is saved to your account.</p><button type="button" class="btn" data-act="home-reset">Put back the standard layout</button></div>` : ''}
       ${shownSections.join('')}
       ${(tq.missed_calls || []).length ? '' : '<p class="tq-foot">No missed calls. They show here once a phone line is connected in Settings, or when someone logs a call.</p>'}
     </div>`,
