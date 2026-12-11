@@ -17,22 +17,63 @@ function daysInWords(d) {
 }
 
 /* ------------------------- connections (Phase 2) ------------------------- */
-// docs/53 §7: plain cards, a key list with Revoke, and a 3-step setup.
-// Every app sends JSON to the website endpoint with its own key in X-Ingest-Key.
+// docs/53 §7. Apps send JSON to the website endpoint with their key in X-Ingest-Key.
+// LLM keys are owner-only and stored on the server. Webhook addresses keep the last 20 attempts.
 const CONN_APPS = [
-  { id: 'website', label: 'Website form', match: ['Website form', 'External Website Lead Form'], desc: 'Your website sends new enquiries here.' },
-  { id: 'make', label: 'Make', desc: 'Send new leads from a Make scenario.' },
-  { id: 'n8n', label: 'n8n', desc: 'Send new leads from an n8n workflow.' },
-  { id: 'zapier', label: 'Zapier', desc: 'Send new leads from a Zap.' },
-  { id: 'pabbly', label: 'Pabbly Connect', desc: 'Send new leads from a Pabbly workflow.' },
+  { id: 'website', label: 'Website form', match: ['Website form', 'External Website Lead Form'],
+    desc: 'Your website form sends new enquiries here.',
+    steps: ['In your website form handler, send the sample JSON below to the address.',
+      'Add the header X-Ingest-Key with your key.',
+      'Submit a test form, then check this page.'] },
+  { id: 'make', label: 'Make', desc: 'Send new leads from a Make scenario.',
+    steps: ['Add an HTTP module: "Make a request".',
+      'Method POST. URL: the address below.',
+      'Headers: add X-Ingest-Key with your key.',
+      'Body type: Raw, JSON. Paste the sample, then run the scenario once.'] },
+  { id: 'n8n', label: 'n8n', desc: 'Send new leads from an n8n workflow.',
+    steps: ['Add an HTTP Request node.',
+      'Method POST. URL: the address below.',
+      'Send Headers on: X-Ingest-Key with your key.',
+      'Send Body on, body type JSON. Paste the sample, then run the node once.'] },
+  { id: 'zapier', label: 'Zapier', desc: 'Send new leads from a Zap.',
+    steps: ['Add a Webhooks by Zapier action, then "Custom Request".',
+      'Method POST. URL: the address below.',
+      'Headers: X-Ingest-Key with your key. Data type JSON.',
+      'Paste the sample as the data, then test the step.'] },
+  { id: 'pabbly', label: 'Pabbly Connect', desc: 'Send new leads from a Pabbly workflow.',
+    steps: ['Add an HTTP / webhook request action in Pabbly Connect.',
+      'Method POST. URL: the address below.',
+      'Add the header X-Ingest-Key with your key. Body type JSON.',
+      'Paste the sample, then test the step.'] },
 ];
 const CONN_ENDPOINT_PATH = '/api/v1/ingest/website';
-const CONN_TEST_LEAD = { name: 'TEST ONLY setup check', phone: '+919822001122', city: 'Nanded', message: 'Setup test from Connections' };
+const CONN_TEST_LEAD = { name: 'TEST ONLY setup check', city: 'Nanded', message: 'Setup test from Connections' };
+const CONN_LLMS = [
+  { preset: 'anthropic', label: 'Claude (Anthropic)' },
+  { preset: 'openai_compat', label: 'ChatGPT (OpenAI)' },
+  { preset: 'gemini', label: 'Gemini (Google)' },
+];
+const CONN_FAIL_HINT = 'Could not reach the service. Check the key or the sender, then try again.';
 
-function connStatus(keyRow) {
-  if (!keyRow) return { txt: 'Not connected', cls: 'grey' };
-  if (Number(keyRow.count || 0) > 0) return { txt: 'Connected', cls: 'green' };
+// A key is Failed when its last lead was rejected, Connected once a lead has come in, and waiting before that.
+function connKeyStatus(row) {
+  if (!row) return { txt: 'Not connected', cls: 'grey' };
+  if (row.last_error) return { txt: 'Failed', cls: 'red', why: row.last_error };
+  if (row.last_used_at) return { txt: 'Connected', cls: 'green' };
   return { txt: 'Waiting for first test', cls: 'blue' };
+}
+
+function connLlmStatus(row) {
+  if (row.last_test_ok === true) return { txt: 'Connected', cls: 'green' };
+  if (row.last_test_ok === false) return { txt: 'Failed', cls: 'red', why: 'The last test was refused. Check the key with the provider, then choose Test again.' };
+  return { txt: 'Waiting for first test', cls: 'blue' };
+}
+
+function connHookStatus(logs) {
+  const last = logs && logs[0];
+  if (!last) return { txt: 'Waiting for first test', cls: 'blue' };
+  if (last.ok) return { txt: 'Connected', cls: 'green' };
+  return { txt: 'Failed', cls: 'red', why: last.reason || 'The last delivery was refused.' };
 }
 
 function connTimeText(ts) {
@@ -41,21 +82,48 @@ function connTimeText(ts) {
   return new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
+function connStatusLine(st) {
+  return `<span class="chip ${st.cls} xs">${esc(st.txt)}</span>${st.why ? `<div class="xs" style="color:var(--danger);margin-top:6px">${esc(st.why)}</div>` : ''}`;
+}
+
 function connCards(keys) {
   return `<div class="grid g-auto" style="margin-bottom:16px">${CONN_APPS.map((app) => {
     const names = app.match || [app.label];
     const row = keys ? keys.find((k) => k.active && names.includes(k.label)) : null;
-    const st = connStatus(row);
+    const st = connKeyStatus(row);
     const action = !keys
       ? '<span class="xs muted">Ask an owner to set this up.</span>'
       : `<button class="btn sm${row ? '' : ' primary'}" data-act="conn-new" data-app="${esc(app.id)}">${row ? 'Make a new key' : 'Connect'}</button>`;
     return `<div class="card card-pad">
-      <div class="row"><span class="b">${esc(app.label)}</span><span class="spacer"></span>
-        <span class="chip ${keys ? st.cls : 'grey'} xs">${esc(keys ? st.txt : 'Owner only')}</span></div>
+      <div class="row wrap"><span class="b">${esc(app.label)}</span><span class="spacer"></span>
+        ${keys ? '' : '<span class="chip grey xs">Owner only</span>'}</div>
+      ${keys ? `<div style="margin-top:6px">${connStatusLine(st)}</div>` : ''}
       <div class="xs muted" style="margin-top:6px">${esc(app.desc)}</div>
       <div style="margin-top:10px">${action}</div>
     </div>`;
   }).join('')}</div>`;
+}
+
+function connLlmCard(connectors) {
+  const isOwner = currentRole() === 'owner';
+  const rows = (connectors || []).filter((c) => c.category === 'ai');
+  const list = rows.length ? rows.map((r) => {
+    const st = connLlmStatus(r);
+    return `<div class="row wrap" style="padding:10px 0;border-bottom:1px solid var(--border);gap:10px">
+      <div style="flex:1 1 200px;min-width:0"><div class="b">${esc(r.name || 'AI key')}</div>
+        <div class="xs muted">Key stored on the server${r.key_id_public ? ` · ${esc(r.key_id_public)}` : ''}</div>
+        <div style="margin-top:6px">${connStatusLine(st)}</div></div>
+      ${isOwner ? `<button class="btn sm" data-act="conn-llm-test" data-id="${esc(r.id)}">Test again</button>
+        <button class="btn sm" data-act="conn-llm-remove" data-id="${esc(r.id)}">Remove</button>` : ''}
+    </div>`;
+  }).join('') : '<div class="empty">No AI key yet.</div>';
+  return `<div class="card card-pad" style="margin-bottom:16px">
+    <div class="card-head"><h2>AI (LLM) keys</h2><span class="sub">Claude, ChatGPT or Gemini. Only the owner can add or change these.</span></div>
+    <div class="card-body">${list}
+      <div style="margin-top:12px">${isOwner
+        ? '<button class="btn sm primary" data-act="conn-llm-add">Add an AI key</button>'
+        : '<span class="xs muted">Only the workspace owner can add or change an AI key.</span>'}</div>
+    </div></div>`;
 }
 
 function connKeyList(keys) {
@@ -65,21 +133,50 @@ function connKeyList(keys) {
     <div class="card-head"><h2>Your keys</h2><span class="sub">A key is shown once. After that only its last four characters are shown.</span></div>
     <div class="card-body">${rows.length ? rows.map((k) => `<div class="row wrap" style="padding:10px 0;border-bottom:1px solid var(--border);gap:10px">
       <div style="flex:1 1 200px;min-width:0"><div class="b">${esc(k.label || 'Key')}</div>
-        <div class="xs muted mono">${k.last4 ? `Ends in ${esc(k.last4)}` : `Starts with ${esc(k.prefix || '')}`}</div></div>
-      <div class="xs muted">Last used: ${esc(k.last_used_at ? connTimeText(k.last_used_at) : 'Never')}</div>
-      <span class="chip ${k.active ? 'green' : 'grey'} xs">${k.active ? 'Active' : 'Revoked'}</span>
+        <div class="xs muted mono">${k.last4 ? `Ends in ${esc(k.last4)}` : `Starts with ${esc(k.prefix || '')}`}</div>
+        <div class="xs muted">Last used: ${esc(k.last_used_at ? connTimeText(k.last_used_at) : 'Never')}</div></div>
+      ${k.active ? connStatusLine(connKeyStatus(k)) : '<span class="chip grey xs">Revoked</span>'}
       ${k.active ? `<button class="btn sm" data-act="conn-revoke" data-id="${esc(k.id)}">Revoke</button>` : ''}
     </div>`).join('') : '<div class="empty">No keys yet. Choose an app above to create one.</div>'}</div>
   </div>`;
 }
 
-function connectionsHome(keys) {
-  return `<div class="page-head"><div><h1>Connections</h1>
-      <div class="sub">Link the apps you already use. Each link gets its own key.</div></div>
-    <div class="actions">${keys ? '<button class="btn primary" data-act="conn-new">Connect an app</button>' : ''}</div></div>
-    ${connCards(keys)}${connKeyList(keys)}`;
+function connHooksCard(hooks, logsById, canManage) {
+  const origin = location.origin;
+  const list = (hooks || []).length ? hooks.map((h) => {
+    const url = origin + h.endpoint_path;
+    const logs = logsById[h.id] || [];
+    const st = connHookStatus(logs);
+    return `<div class="card card-pad" style="margin-bottom:10px">
+      <div class="row wrap"><span class="b">${esc(h.name || 'Webhook')}</span><span class="spacer"></span></div>
+      <div style="margin-top:6px">${connStatusLine(st)}</div>
+      <div class="xs muted mono" style="margin-top:8px;word-break:break-all">${esc(url)}</div>
+      <div class="row wrap" style="gap:8px;margin-top:10px">
+        <button class="btn sm" data-act="copy-text" data-text="${esc(url)}">Copy address</button>
+        <button class="btn sm" data-act="conn-hook-log" data-id="${esc(h.id)}">Recent deliveries (${logs.length})</button>
+        ${canManage ? `<button class="btn sm" data-act="conn-hook-remove" data-id="${esc(h.id)}">Remove</button>` : ''}
+      </div>
+    </div>`;
+  }).join('') : '<div class="empty">No webhook address yet. Create one, then point the sending app at it.</div>';
+  return `<div class="card" style="margin-bottom:16px">
+    <div class="card-head"><h2>Webhooks</h2><span class="sub">One address per sending app. Each request must be signed with its secret.</span></div>
+    <div class="card-body">${list}
+      ${canManage ? '<div style="margin-top:12px"><button class="btn sm primary" data-act="conn-hook-new">New webhook address</button></div>' : ''}
+    </div></div>`;
 }
 
+function connectionsHome(keys, fab, hookLogs) {
+  const canManage = keys !== null;
+  return `<div class="page-head"><div><h1>Connections</h1>
+      <div class="sub">Link the apps you already use. Each link gets its own key.</div></div>
+    <div class="actions">${canManage ? '<button class="btn primary" data-act="conn-new">Connect an app</button>' : ''}</div></div>
+    ${connCards(keys)}
+    ${connLlmCard((fab && fab.connectors) || [])}
+    ${connKeyList(keys)}
+    ${connHooksCard((fab && fab.inbound_hooks) || [], hookLogs || {}, canManage)}`;
+}
+
+/* --- apps: key creation and the 3-step website/app setup --- */
 function connPickStep() {
   modal({
     title: 'Connect an app · Step 1 of 3',
@@ -108,6 +205,7 @@ function connShowKeyStep(app, token) {
       <div class="evidence mono" style="word-break:break-all">${esc(token)}</div>
       <div class="row" style="margin:10px 0"><button class="btn primary" data-act="copy-text" data-text="${esc(token)}">Copy key</button></div>
       <p class="xs muted">Send new leads to <span class="mono" style="word-break:break-all">${esc(endpoint)}</span> as JSON, with the key in the header <span class="mono">X-Ingest-Key</span>.</p>
+      <ol class="xs" style="padding-left:18px;margin:8px 0">${app.steps.map((s) => `<li style="margin:4px 0">${esc(s)}</li>`).join('')}</ol>
       <div class="evidence mono xs" style="white-space:pre-wrap">POST ${esc(endpoint)}
 X-Ingest-Key: (your key)
 Content-Type: application/json
@@ -142,28 +240,26 @@ RE.actions['conn-send-test'] = async () => {
     res = await fetch(CONN_ENDPOINT_PATH, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Ingest-Key': p.token },
-      // A fresh phone each time, so the test always creates a lead and the key's count moves.
+      // A fresh phone each time, so the test always creates a lead and the key's status moves.
       body: JSON.stringify({ ...CONN_TEST_LEAD, phone: '+9198' + String(10000000 + Math.floor(Math.random() * 89999999)) }),
       cache: 'no-store',
     });
     data = await res.json().catch(() => ({}));
   } catch (_) {
-    if (out) out.textContent = 'No connection. Check your internet and try again.';
+    if (out) out.textContent = CONN_FAIL_HINT;
     return;
   }
   let msg;
   if (res.ok) {
-    msg = data.duplicate
-      ? 'Worked. The test lead was already there, so nothing new was added.'
-      : 'Worked. A test lead was added. Find it in Contacts and delete it when you are done.';
+    msg = 'Worked. A test lead was added. Find it in Contacts and delete it when you are done.';
     route();
   } else if (res.status === 401) {
     msg = 'The key was not accepted. Make a new key and try again.';
   } else if (res.status === 429) {
     msg = 'Too many tests at once. Wait a minute and try again.';
   } else {
-    const trace = (data && ((data.error && data.error.trace_id) || data.trace_id)) || 'none';
-    msg = `It did not work (code ${res.status}). Try again. If it keeps failing, send this code to support: ${trace}`;
+    msg = `${(data && data.error && data.error.message) || 'The lead was refused.'} Fix the sending app, then send again.`;
+    route();
   }
   if (out) out.textContent = msg;
 };
@@ -181,6 +277,133 @@ RE.actions['conn-revoke-do'] = async (el) => {
     await api(`/api/v1/tenant/ingest-keys/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE', body: {} });
     closeModal();
     toast('Key revoked', 'ok');
+    route();
+  } catch (_) {}
+};
+
+/* --- LLM keys (owner only; the server enforces it too) --- */
+RE.actions['conn-llm-add'] = () => {
+  if (currentRole() !== 'owner') { toast('Only the workspace owner can add an AI key.', 'err'); return; }
+  modal({
+    title: 'Add an AI (LLM) key',
+    body: `<div class="field"><label for="conn-llm-preset">Provider</label>
+        <select class="input" id="conn-llm-preset" name="preset">${CONN_LLMS.map((p) => `<option value="${esc(p.preset)}">${esc(p.label)}</option>`).join('')}</select></div>
+      <div class="field"><label for="conn-llm-key">API key</label>
+        <input class="input" id="conn-llm-key" name="api_key" type="password" autocomplete="off" maxlength="300" placeholder="Paste the key from your provider"></div>
+      <p class="xs muted">The key is stored encrypted on the server. It is never shown again.</p>
+      <div id="conn-llm-result" class="xs" aria-live="polite"></div>`,
+    foot: '<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="conn-llm-save">Save and test</button>',
+  });
+};
+
+RE.actions['conn-llm-save'] = async () => {
+  const preset = (document.getElementById('conn-llm-preset') || {}).value || '';
+  const key = ((document.getElementById('conn-llm-key') || {}).value || '').trim();
+  const out = document.getElementById('conn-llm-result');
+  const meta = CONN_LLMS.find((p) => p.preset === preset);
+  if (!meta || !key) { if (out) out.textContent = 'Choose a provider and paste the key first.'; return; }
+  if (out) out.textContent = 'Saving and testing…';
+  try {
+    const saved = await api('/api/v1/connectors', { method: 'POST', body: { category: 'ai', preset, name: meta.label, api_key: key } });
+    const id = saved.connector && saved.connector.id;
+    const t = await api(`/api/v1/connectors/${encodeURIComponent(id)}/test`, { method: 'POST', body: { live_call: true } });
+    closeModal();
+    toast(t.ok ? `${meta.label} connected` : `${meta.label} saved, but the test failed`, t.ok ? 'ok' : 'err');
+    route();
+  } catch (_) {
+    if (out) out.textContent = 'Could not save the key. Check it and try again.';
+  }
+};
+
+RE.actions['conn-llm-test'] = async (el) => {
+  try {
+    const t = await api(`/api/v1/connectors/${encodeURIComponent(el.dataset.id)}/test`, { method: 'POST', body: { live_call: true } });
+    toast(t.ok ? 'Test worked' : 'Test failed. Check the key with your provider.', t.ok ? 'ok' : 'err');
+    route();
+  } catch (_) {}
+};
+
+RE.actions['conn-llm-remove'] = (el) => {
+  modal({
+    title: 'Remove this AI key?',
+    body: '<p>Assistants that use this key will stop working until you add a key again.</p>',
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn danger" data-act="conn-llm-remove-do" data-id="${esc(el.dataset.id)}">Remove key</button>`,
+  });
+};
+
+RE.actions['conn-llm-remove-do'] = async (el) => {
+  try {
+    await api(`/api/v1/connectors/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE', body: {} });
+    closeModal();
+    toast('AI key removed', 'ok');
+    route();
+  } catch (_) {}
+};
+
+/* --- webhooks: one address per sending app, signed; last 20 attempts shown --- */
+RE.actions['conn-hook-new'] = () => {
+  modal({
+    title: 'New webhook address',
+    body: `<div class="field"><label for="conn-hook-name">Name this sender</label>
+        <input class="input" id="conn-hook-name" maxlength="80" placeholder="e.g. Make: new listing enquiries"></div>
+      <div id="conn-hook-result" class="xs" aria-live="polite"></div>`,
+    foot: '<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="conn-hook-create">Create address</button>',
+  });
+};
+
+RE.actions['conn-hook-create'] = async () => {
+  const name = ((document.getElementById('conn-hook-name') || {}).value || '').trim();
+  const out = document.getElementById('conn-hook-result');
+  if (!name) { if (out) out.textContent = 'Give this sender a name first.'; return; }
+  try {
+    const made = await api('/api/v1/connectors/inbound-hooks', { method: 'POST', body: { name, target_action: 'lead.capture' } });
+    const url = location.origin + made.inbound_hook.endpoint_path;
+    modal({
+      title: 'Webhook address created',
+      body: `<p class="b">Copy the secret now. It is shown only once.</p>
+        <div class="xs muted">Address</div>
+        <div class="evidence mono xs" style="word-break:break-all">${esc(url)}</div>
+        <div class="row" style="margin:8px 0"><button class="btn sm" data-act="copy-text" data-text="${esc(url)}">Copy address</button></div>
+        <div class="xs muted">Signing secret</div>
+        <div class="evidence mono xs" style="word-break:break-all">${esc(made.signing_secret_once)}</div>
+        <div class="row" style="margin:8px 0"><button class="btn sm" data-act="copy-text" data-text="${esc(made.signing_secret_once)}">Copy secret</button></div>
+        <p class="xs muted">Sign the raw JSON body with HMAC-SHA256 using the secret. Send the hex digest in the header <span class="mono">x-webhook-signature</span>. Send JSON with <span class="mono">name</span>, <span class="mono">phone</span> and <span class="mono">city</span>.</p>`,
+      foot: '<button class="btn primary" data-act="close-modal">Done</button>',
+    });
+    route();
+  } catch (_) {
+    if (out) out.textContent = 'Could not create the address. Try again.';
+  }
+};
+
+RE.actions['conn-hook-log'] = (el) => {
+  const logs = (RE._connHookLogs || {})[el.dataset.id] || [];
+  const rows = logs.length ? logs.map((d) => `<div class="row wrap" style="padding:8px 0;border-bottom:1px solid var(--border);gap:10px">
+      <div class="xs muted" style="flex:0 0 auto">${esc(connTimeText(d.at))}</div>
+      <span class="chip ${d.ok ? 'green' : 'red'} xs">${d.ok ? 'Accepted' : 'Refused'}</span>
+      <div class="xs" style="flex:1 1 180px;min-width:0">${esc(d.reason || '')}</div>
+    </div>`).join('') : '<div class="empty">No deliveries yet. Send one from the sending app.</div>';
+  modal({
+    title: 'Recent deliveries',
+    body: `${rows}
+      <p class="xs muted" style="margin-top:12px">Only the last 20 attempts are kept, and the request body is not stored. To retry a refused delivery, run the scenario again in the app that sent it.</p>`,
+    foot: '<button class="btn primary" data-act="close-modal">Close</button>',
+  });
+};
+
+RE.actions['conn-hook-remove'] = (el) => {
+  modal({
+    title: 'Remove this webhook address?',
+    body: '<p>The sending app will get an error when it posts here. Remove it only after you have changed that app.</p>',
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn danger" data-act="conn-hook-remove-do" data-id="${esc(el.dataset.id)}">Remove address</button>`,
+  });
+};
+
+RE.actions['conn-hook-remove-do'] = async (el) => {
+  try {
+    await api(`/api/v1/connectors/inbound-hooks/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE', body: {} });
+    closeModal();
+    toast('Webhook address removed', 'ok');
     route();
   } catch (_) {}
 };
@@ -203,10 +426,14 @@ RE.views.integrations = async () => {
     { key: 'sms', label: 'SMS', info: ch.sms || {} },
     { key: 'payments', label: 'Payments', info: { mode: (ch.payments || {}).orders_mode || 'simulated', configured: (ch.payments || {}).orders_configured, active_connector: (ch.payments || {}).active_connector } },
   ];
+  const hookLogs = {};
+  await Promise.all((fab.inbound_hooks || []).map((h) => api(`/api/v1/connectors/inbound-hooks/${encodeURIComponent(h.id)}/deliveries`, { silent: true })
+    .then((d) => { hookLogs[h.id] = d.deliveries || []; }).catch(() => { hookLogs[h.id] = []; })));
+  RE._connHookLogs = hookLogs;
   return {
     title: 'Integrations & Universal Connectors',
     crumb: `${(fab.connectors || []).length} live profile(s) · ${connected.length} app connector(s) · zero-blockage local twin active`,
-    html: `${connectionsHome(keys)}<details class="adv-details" style="margin-top:18px"><summary class="adv-summary">Advanced: all services and technical settings</summary>
+    html: `${connectionsHome(keys, fab, hookLogs)}<details class="adv-details" style="margin-top:18px"><summary class="adv-summary">Advanced: all services and technical settings</summary>
     <div class="page-head">
       <div><h1>Integrations & Universal API Fabric</h1>
         <div class="sub">Zero-blockage architecture: every feature works immediately via the built-in <b>Local Twin</b> (playable WAV voice calls, WhatsApp 24 h window, AI drafting), and hot-swaps to <b>any</b> current or future provider via encrypted presets or Universal JSON-Template HTTP connectors.</div></div>

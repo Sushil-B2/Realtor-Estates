@@ -3610,6 +3610,7 @@ def ingest_portal(ctx: Ctx) -> dict:
     try:
         parsed = ing.normalize(ctx.params["source"], ctx.body if isinstance(ctx.body, dict) else {})
     except ing.IngestError as exc:
+        ctx.store.update("ingest_keys", tid, key["id"], {"last_error": str(exc.message)[:160], "last_error_at": now()})
         raise ApiError(422, exc.code, exc.message, [exc.details])
     lead = parsed["lead"]
 
@@ -3622,6 +3623,7 @@ def ingest_portal(ctx: Ctx) -> dict:
         ctx.store.update("contacts", tid, existing["id"], patch)
         ctx.store.audit(tid, f"ingest:{key.get('label', '')}", "lead.duplicate", existing["id"],
                         {"source": lead["source_slug"], "filled": sorted(patch.keys())})
+        ctx.store.update("ingest_keys", tid, key["id"], {"last_used_at": now_ts, "last_error": "", "last_error_at": None})
         return {
             "ok": True,
             "duplicate": True,
@@ -3700,6 +3702,8 @@ def ingest_portal(ctx: Ctx) -> dict:
     ctx.store.update("ingest_keys", tid, key["id"], {
         "last_used_at": now_ts,
         "count": int(key.get("count") or 0) + 1,
+        "last_error": "",
+        "last_error_at": None,
     })
     ctx.store.audit(tid, f"ingest:{key.get('label', '')}", "lead.ingested", contact["id"],
                     {"source": lead["source_slug"], "assigned": bool(owner_id), "sla_seconds": window})
@@ -4409,7 +4413,7 @@ def tenant_ingest_keys(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     rows = sorted(ctx.store.all("ingest_keys", ctx.tid), key=lambda k: -int(k.get("created_at") or 0))
     return {"keys": [
-        {k: r.get(k) for k in ("id", "label", "source", "prefix", "last4", "active", "created_at", "last_used_at", "count")}
+        {k: r.get(k) for k in ("id", "label", "source", "prefix", "last4", "active", "created_at", "last_used_at", "count", "last_error", "last_error_at")}
         for r in rows
     ]}
 
@@ -6261,7 +6265,8 @@ def integrations_disconnect(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/webhooks")
 def webhooks_list(ctx: Ctx) -> dict:
-    return {"webhooks": ctx.store.all("webhooks", ctx.tid), "deliveries": ctx.store.all("deliveries", ctx.tid)[-20:]}
+    return {"webhooks": ctx.store.all("webhooks", ctx.tid),
+            "deliveries": [d for d in ctx.store.all("deliveries", ctx.tid) if d.get("kind") != "inbound"][-20:]}
 
 
 @route("POST", r"/api/v1/webhooks")
@@ -6309,12 +6314,19 @@ def connectors_list(ctx: Ctx) -> dict:
     }
 
 
+def _require_owner_for_ai(ctx: Ctx, category: str) -> None:
+    """LLM keys are owner-only: a manager can use the workspace but cannot add, change, delete or test one."""
+    if (category or "").lower() == "ai" and ctx.role != "owner":
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only the workspace owner can add, change, test or remove an AI (LLM) key.")
+
+
 @route("POST", r"/api/v1/connectors")
 def connectors_upsert(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     category = (ctx.body_str("category", 24, required=True)).lower()
     if category not in conn_mod.CATEGORIES:
         raise ApiError(422, "VALIDATION_FAILED", f"category must be one of {conn_mod.CATEGORIES}.")
+    _require_owner_for_ai(ctx, category)
     preset = (ctx.body_str("preset", 40) or "custom_http").lower()
     if preset not in conn_mod.PROVIDER_PRESETS:
         raise ApiError(422, "VALIDATION_FAILED", f"Unknown preset '{preset}'. Use 'custom_http' for new providers.")
@@ -6433,6 +6445,9 @@ def connectors_delete(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     cid = ctx.params["cid"]
     existing = conn_mod.list_connectors(ctx.tenant)
+    _target = next((r for r in existing if r["id"] == cid), None)
+    if _target:
+        _require_owner_for_ai(ctx, str(_target.get("category") or ""))
     kept = [r for r in existing if r["id"] != cid]
     if len(kept) == len(existing):
         raise ApiError(404, "NOT_FOUND", "Connector not found.")
@@ -6452,6 +6467,7 @@ def connectors_test(ctx: Ctx) -> dict:
     row = next((r for r in existing if r["id"] == cid), None)
     if not row:
         raise ApiError(404, "NOT_FOUND", "Connector not found.")
+    _require_owner_for_ai(ctx, str(row.get("category") or ""))
 
     ok_probe = False
     detail = ""
@@ -6572,8 +6588,39 @@ def inbound_hooks_delete(ctx: Ctx) -> dict:
     return {"ok": True}
 
 
+_INBOUND_REASONS = {
+    "INVALID_WEBHOOK_SIGNATURE": "The signature did not match the signing secret. Check the secret in the sending app.",
+    "WEBHOOK_TIMESTAMP_EXPIRED": "The request timestamp is more than 5 minutes off. Check the sending app's clock.",
+    "WEBHOOK_REPLAY_DETECTED": "This exact request was already received, so it was ignored.",
+    "WEBHOOK_SECRET_NOT_CONFIGURED": "The signing secret is missing. Create a new webhook address and secret.",
+}
+
+
+def _log_inbound_delivery(ctx: Ctx, hid: str, ok: bool, code: str, reason: str) -> None:
+    """Record one delivery attempt for a hook. No payload is stored, only the outcome."""
+    tid = getattr(ctx, "_inbound_tid", "")
+    if not tid:
+        return  # unknown hook: nothing to attach the attempt to
+    ctx.store.insert("deliveries", tid, {"kind": "inbound", "hook_id": hid, "ok": ok, "code": code,
+                                         "reason": reason, "at": now()}, prefix="dlv")
+    mine = [r for r in ctx.store.all("deliveries", tid) if r.get("kind") == "inbound" and r.get("hook_id") == hid]
+    for old in mine[:-20]:
+        ctx.store.remove("deliveries", tid, old["id"])
+
+
 @route("POST", r"/api/v1/webhooks/custom/(?P<hid>[\w]+)", public=True, bucket="webhook")
 def custom_inbound_webhook_receive(ctx: Ctx) -> dict:
+    hid = ctx.params["hid"]
+    try:
+        out = _custom_inbound_receive(ctx)
+    except ApiError as exc:
+        _log_inbound_delivery(ctx, hid, False, exc.code, _INBOUND_REASONS.get(exc.code, exc.message))
+        raise
+    _log_inbound_delivery(ctx, hid, True, "ACCEPTED", "Received and added to your CRM.")
+    return out
+
+
+def _custom_inbound_receive(ctx: Ctx) -> dict:
     hid = ctx.params["hid"]
     found_tenant = None
     found_hook = None
@@ -6589,6 +6636,7 @@ def custom_inbound_webhook_receive(ctx: Ctx) -> dict:
         raise ApiError(404, "NOT_FOUND", "Inbound webhook endpoint not found or disabled.")
 
     tid = found_tenant["id"]
+    ctx._inbound_tid = tid
     secret = sec.unseal(found_hook["secret_enc"], aad=conn_mod.hook_aad(tid, hid))
     if not secret or len(secret.strip()) < 8:
         raise ApiError(403, "WEBHOOK_SECRET_NOT_CONFIGURED", "Inbound webhook secret is missing or invalid; rotate the hook secret.")
@@ -6744,6 +6792,19 @@ def custom_inbound_webhook_receive(ctx: Ctx) -> dict:
     found_tenant["settings"] = settings
     ctx.store.audit(tid, f"webhook:{hid}", "inbound_hook.received", hid, result_meta)
     return {"ok": True, **result_meta}
+
+
+@route("GET", r"/api/v1/connectors/inbound-hooks/(?P<hid>[\w]+)/deliveries")
+def inbound_hook_deliveries(ctx: Ctx) -> dict:
+    """The last 20 delivery attempts for one incoming webhook address (newest first)."""
+    ctx.require("manage_tenant")
+    hid = ctx.params["hid"]
+    if not any(h["id"] == hid for h in conn_mod.list_inbound_hooks(ctx.tenant)):
+        raise ApiError(404, "NOT_FOUND", "Inbound hook not found.")
+    rows = [r for r in ctx.store.all("deliveries", ctx.tid) if r.get("kind") == "inbound" and r.get("hook_id") == hid]
+    return {"deliveries": [
+        {k: r.get(k) for k in ("id", "at", "ok", "code", "reason")} for r in rows[-20:][::-1]
+    ]}
 
 
 @route("POST", r"/api/v1/connectors/simulate")
