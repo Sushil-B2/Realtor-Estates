@@ -1167,3 +1167,9 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
   .btn { max-width: 100%; white-space: normal; text-align: center; }
   .row.wrap, .row { flex-wrap: wrap; }
 }
+
+/* Phase 1 part C (Dec 2026): every tap target is at least 44 px on phones. */
+@media (max-width: 860px) {
+  .btn.sm, .icon-btn, .switch, .kcard-title { min-height: 44px; }
+  .btn.sm, .icon-btn, .switch { min-width: 44px; }
+}
