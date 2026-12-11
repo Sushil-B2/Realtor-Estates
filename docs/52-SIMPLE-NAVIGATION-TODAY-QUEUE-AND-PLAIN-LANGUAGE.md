@@ -101,11 +101,16 @@ Quick actions: **I called**, **Message**, **Book visit**, **Move step**; a conse
 ("You called · no answer").
 
 **Behaviour change, needs human review:** the old **Call** button opened a `tel:` link only when
-consent was granted *and* the number was unmasked. No endpoint returns an unmasked number, so the
-button was always disabled. It is replaced by **I called**, which records the outcome of a call the
-agent made from their own phone (`POST /api/v1/contacts/{id}/calls` with
-`{ "direction": "out", "outcome": "answered" | "no_answer" | "busy" | "voicemail" }`). The app
-never dials and never shows the full number. A logged outbound call clears that buyer from
+consent was granted *and* the number was unmasked. The button is replaced by **I called**, which
+records the outcome of a call the agent made from their own phone (`POST /api/v1/contacts/{id}/calls`
+with `{ "direction": "out", "outcome": "answered" | "no_answer" | "busy" | "voicemail" }`). The app
+never dials.
+
+**Full number on request:** owners and managers see a masked phone and email. They can press the
+eye icon (**Show phone and email**) to see the full values, with a copy icon beside each one, and
+press it again to hide them. Each reveal calls `GET /api/v1/contacts/{id}/reveal` and is written to
+the audit log as `contact.pii_revealed` (field names only, never the values). Agents and viewers
+never see a reveal button and always see masked values. A logged outbound call clears that buyer from
 **Missed calls** on Today.
 
 ## 6. Plain-language pass
