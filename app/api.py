@@ -4499,7 +4499,11 @@ def inbox(ctx: Ctx) -> dict:
     contacts = {c["id"]: c for c in ctx.store.all("contacts", ctx.tid)}
     out = []
     for cv in convs:
-        c = contacts.get(cv["contact_id"], {})
+        # Skip conversations whose contact was deleted or never existed in this
+        # workspace. Opening one returns "Contact not found" and breaks Messages.
+        if cv.get("contact_id") not in contacts:
+            continue
+        c = contacts[cv["contact_id"]]
         last = cv["messages"][-1] if cv["messages"] else {}
         out.append(
             {
