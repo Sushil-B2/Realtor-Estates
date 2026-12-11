@@ -17,7 +17,7 @@
   --sidebar: #1c1c1e;          /* only used by .btn.dark */
   --sidebar-2: #2c2c2e;
   --border: #e5e7eb;
-  --border-strong: #d1d5db;
+  --border-strong: #7d8594;   /* 3.7:1 on white: meets WCAG 1.4.11 for inputs and buttons */
 
   /* Text (WCAG 2.2 AA, at least 4.5:1 on white and on the page grey) */
   --ink: #0f172a;
@@ -53,7 +53,7 @@
   --dot-amber: #d97706;
   --dot-red: #dc2626;
   --dot-blue: #0071e3;
-  --dot-grey: #94a3b8;
+  --dot-grey: #64748b;        /* 4.8:1 on white */
 
   /* Geometry & elevation (8pt grid) */
   --r-xs: 8px;
@@ -83,7 +83,7 @@ html[data-theme="dark"] {
   --glass-solid: #1c1c1e;
   --glass-border: rgba(255, 255, 255, 0.08);
   --border: #38383a;
-  --border-strong: #48484a;
+  --border-strong: #77777c;   /* 3.8:1 on the dark surface */
   --ink: #f5f5f7;
   --ink-2: #d1d1d6;
   --muted: #a1a1a6;
@@ -1158,3 +1158,12 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 0 0 12px;
 }
 @media (min-width: 861px) { .tq-arrange-foot p { max-width: 60ch; } }
+
+/* Phase 1 part B (Dec 2026): no sideways scrolling on phones. Long words and
+   long buttons wrap; grid and row children may shrink below their content. */
+@media (max-width: 680px) {
+  .grid > *, .g-2 > *, .g-3 > *, .g-4 > *, .g-2-1 > *, .g-1-2 > *, .row > * { min-width: 0; }
+  .card { overflow-wrap: anywhere; }
+  .btn { max-width: 100%; white-space: normal; text-align: center; }
+  .row.wrap, .row { flex-wrap: wrap; }
+}
