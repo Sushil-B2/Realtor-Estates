@@ -7,12 +7,12 @@
      agent can re-open a brochure page with no signal.
    - Offline: JSON error for API calls, cached shell for navigation. */
 
-const VERSION = 're-v1.42.0-tap-targets';
+const VERSION = 're-v1.43.0-sidebar';
 const SHELL = `${VERSION}-shell`;
 const PUBLIC = `${VERSION}-public`;
 
 // Same `?v=` as web/index.html, so a new release never mixes old and new files.
-const ASSET_V = '1.42.0';
+const ASSET_V = '1.43.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
