@@ -1131,3 +1131,30 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
 .archive-row { display: flex; gap: 12px; align-items: center; justify-content: space-between;
   padding: 12px 14px; border: 1px solid var(--line, #e3e6ea); border-radius: 10px; flex-wrap: wrap; }
 .archive-main { display: grid; gap: 4px; min-width: 0; }
+
+/* Phase 1 redesign (Dec 2026): Today quick tabs and arrangeable home cards.
+   Mobile first: the quick tabs scroll sideways, cards stack in one column. */
+.tq-jump {
+  position: sticky; top: var(--topbar-h); z-index: 4; display: flex; gap: 8px; overflow-x: auto;
+  scrollbar-width: none; padding: 8px 0; margin: 0 0 12px; background: var(--bg);
+}
+.tq-jump::-webkit-scrollbar { display: none; }
+.tq-jump .tq-chip { flex: 0 0 auto; }
+.tq-arrange {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px;
+  margin: 0 0 8px; border: 1px dashed var(--brand-border); border-radius: var(--r-lg); background: var(--surface-2);
+}
+.tq-grip {
+  display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 10px; border-radius: 10px;
+  color: var(--ink-2); font-weight: 650; font-size: calc(14px * var(--fs)); cursor: grab; user-select: none;
+}
+.tq-arr-name { flex: 1 1 140px; font-weight: 600; font-size: calc(14.5px * var(--fs)); }
+.tq-arr-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.tq-arranging { outline: 1px dashed var(--brand-border); outline-offset: 4px; }
+.tq-hidden { opacity: 0.6; }
+.tq-dragging { opacity: 0.45; }
+.tq-drop-over { outline: 2px solid var(--brand); outline-offset: 4px; }
+.tq-arrange-foot {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 0 0 12px;
+}
+@media (min-width: 861px) { .tq-arrange-foot p { max-width: 60ch; } }
