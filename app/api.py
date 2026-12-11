@@ -4388,6 +4388,7 @@ def tenant_ingest_key_create(ctx: Ctx) -> dict:
         "label": label,
         "source": source,
         "prefix": token[:12],
+        "last4": token[-4:],
         "key_hash": sec.blind_index(token),
         "created_by": ctx.user.get("id", ""),
         "active": True,
@@ -4396,7 +4397,7 @@ def tenant_ingest_key_create(ctx: Ctx) -> dict:
     }, prefix="ik")
     ctx.audit("ingest_key.created", rec["id"], {"label": label, "source": source})
     return {
-        "key": {k: rec[k] for k in ("id", "label", "source", "prefix", "active", "created_at")},
+        "key": {k: rec[k] for k in ("id", "label", "source", "prefix", "last4", "active", "created_at")},
         "token": token,
         "note": "Shown once. Configure the portal with it as X-Ingest-Key; rotate by revoking and minting a new one.",
         "endpoint": f"/api/v1/ingest/{source or '{source}'}",
@@ -4408,7 +4409,7 @@ def tenant_ingest_keys(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
     rows = sorted(ctx.store.all("ingest_keys", ctx.tid), key=lambda k: -int(k.get("created_at") or 0))
     return {"keys": [
-        {k: r.get(k) for k in ("id", "label", "source", "prefix", "active", "created_at", "last_used_at", "count")}
+        {k: r.get(k) for k in ("id", "label", "source", "prefix", "last4", "active", "created_at", "last_used_at", "count")}
         for r in rows
     ]}
 

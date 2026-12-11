@@ -16,12 +16,182 @@ function daysInWords(d) {
   return `${n} days`;
 }
 
+/* ------------------------- connections (Phase 2) ------------------------- */
+// docs/53 §7: plain cards, a key list with Revoke, and a 3-step setup.
+// Every app sends JSON to the website endpoint with its own key in X-Ingest-Key.
+const CONN_APPS = [
+  { id: 'website', label: 'Website form', match: ['Website form', 'External Website Lead Form'], desc: 'Your website sends new enquiries here.' },
+  { id: 'make', label: 'Make', desc: 'Send new leads from a Make scenario.' },
+  { id: 'n8n', label: 'n8n', desc: 'Send new leads from an n8n workflow.' },
+  { id: 'zapier', label: 'Zapier', desc: 'Send new leads from a Zap.' },
+  { id: 'pabbly', label: 'Pabbly Connect', desc: 'Send new leads from a Pabbly workflow.' },
+];
+const CONN_ENDPOINT_PATH = '/api/v1/ingest/website';
+const CONN_TEST_LEAD = { name: 'TEST ONLY setup check', phone: '+919822001122', city: 'Nanded', message: 'Setup test from Connections' };
+
+function connStatus(keyRow) {
+  if (!keyRow) return { txt: 'Not connected', cls: 'grey' };
+  if (Number(keyRow.count || 0) > 0) return { txt: 'Connected', cls: 'green' };
+  return { txt: 'Waiting for first test', cls: 'blue' };
+}
+
+function connTimeText(ts) {
+  if (!ts) return 'Never';
+  const ms = Number(ts) > 1e12 ? Number(ts) : Number(ts) * 1000;
+  return new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function connCards(keys) {
+  return `<div class="grid g-auto" style="margin-bottom:16px">${CONN_APPS.map((app) => {
+    const names = app.match || [app.label];
+    const row = keys ? keys.find((k) => k.active && names.includes(k.label)) : null;
+    const st = connStatus(row);
+    const action = !keys
+      ? '<span class="xs muted">Ask an owner to set this up.</span>'
+      : `<button class="btn sm${row ? '' : ' primary'}" data-act="conn-new" data-app="${esc(app.id)}">${row ? 'Make a new key' : 'Connect'}</button>`;
+    return `<div class="card card-pad">
+      <div class="row"><span class="b">${esc(app.label)}</span><span class="spacer"></span>
+        <span class="chip ${keys ? st.cls : 'grey'} xs">${esc(keys ? st.txt : 'Owner only')}</span></div>
+      <div class="xs muted" style="margin-top:6px">${esc(app.desc)}</div>
+      <div style="margin-top:10px">${action}</div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function connKeyList(keys) {
+  if (!keys) return '';
+  const rows = [...keys].sort((a, b) => (Number(b.active) - Number(a.active)) || (Number(b.created_at || 0) - Number(a.created_at || 0)));
+  return `<div class="card" style="margin-bottom:16px">
+    <div class="card-head"><h2>Your keys</h2><span class="sub">A key is shown once. After that only its last four characters are shown.</span></div>
+    <div class="card-body">${rows.length ? rows.map((k) => `<div class="row wrap" style="padding:10px 0;border-bottom:1px solid var(--border);gap:10px">
+      <div style="flex:1 1 200px;min-width:0"><div class="b">${esc(k.label || 'Key')}</div>
+        <div class="xs muted mono">${k.last4 ? `Ends in ${esc(k.last4)}` : `Starts with ${esc(k.prefix || '')}`}</div></div>
+      <div class="xs muted">Last used: ${esc(k.last_used_at ? connTimeText(k.last_used_at) : 'Never')}</div>
+      <span class="chip ${k.active ? 'green' : 'grey'} xs">${k.active ? 'Active' : 'Revoked'}</span>
+      ${k.active ? `<button class="btn sm" data-act="conn-revoke" data-id="${esc(k.id)}">Revoke</button>` : ''}
+    </div>`).join('') : '<div class="empty">No keys yet. Choose an app above to create one.</div>'}</div>
+  </div>`;
+}
+
+function connectionsHome(keys) {
+  return `<div class="page-head"><div><h1>Connections</h1>
+      <div class="sub">Link the apps you already use. Each link gets its own key.</div></div>
+    <div class="actions">${keys ? '<button class="btn primary" data-act="conn-new">Connect an app</button>' : ''}</div></div>
+    ${connCards(keys)}${connKeyList(keys)}`;
+}
+
+function connPickStep() {
+  modal({
+    title: 'Connect an app · Step 1 of 3',
+    body: `<p class="muted">Choose the app you want to connect.</p>
+      <div class="grid g-2">${CONN_APPS.map((a) => `<button class="btn" data-act="conn-make-key" data-app="${esc(a.id)}">${esc(a.label)}</button>`).join('')}</div>`,
+    foot: '<button class="btn" data-act="close-modal">Cancel</button>',
+  });
+}
+
+async function connMakeKey(appId) {
+  const app = CONN_APPS.find((a) => a.id === appId);
+  if (!app) return;
+  try {
+    const made = await api('/api/v1/tenant/ingest-keys', { method: 'POST', body: { label: app.label, source: 'website' } });
+    RE._connPending = { token: made.token, label: app.label };
+    connShowKeyStep(app, made.token);
+  } catch (_) {}
+}
+
+function connShowKeyStep(app, token) {
+  const endpoint = location.origin + CONN_ENDPOINT_PATH;
+  const sample = JSON.stringify({ name: 'Buyer Name', phone: '+919822001122', city: 'Nanded', budget: '55 Lakh', message: 'Website enquiry' }, null, 2);
+  modal({
+    title: `${app.label} · Step 2 of 3`,
+    body: `<p class="b">Copy your key now. It is shown only once.</p>
+      <div class="evidence mono" style="word-break:break-all">${esc(token)}</div>
+      <div class="row" style="margin:10px 0"><button class="btn primary" data-act="copy-text" data-text="${esc(token)}">Copy key</button></div>
+      <p class="xs muted">Send new leads to <span class="mono" style="word-break:break-all">${esc(endpoint)}</span> as JSON, with the key in the header <span class="mono">X-Ingest-Key</span>.</p>
+      <div class="evidence mono xs" style="white-space:pre-wrap">POST ${esc(endpoint)}
+X-Ingest-Key: (your key)
+Content-Type: application/json
+
+${esc(sample)}</div>`,
+    foot: '<button class="btn" data-act="close-modal">Close</button><button class="btn primary" data-act="conn-test-step">Next: send a test</button>',
+  });
+}
+
+RE.actions['conn-new'] = (el) => { if (el && el.dataset.app) connMakeKey(el.dataset.app); else connPickStep(); };
+RE.actions['conn-make-key'] = (el) => connMakeKey(el.dataset.app);
+
+RE.actions['conn-test-step'] = () => {
+  const p = RE._connPending;
+  if (!p) { toast('Make a key first.', 'err'); return; }
+  modal({
+    title: `${p.label} · Step 3 of 3`,
+    body: `<p>Send one test lead. It is named <b>TEST ONLY setup check</b>, so you can find and delete it in Contacts.</p>
+      <div id="conn-test-result" class="xs" style="margin-top:10px" aria-live="polite"></div>`,
+    foot: '<button class="btn" data-act="close-modal">Done</button><button class="btn primary" data-act="conn-send-test">Send test lead</button>',
+  });
+};
+
+RE.actions['conn-send-test'] = async () => {
+  const p = RE._connPending;
+  if (!p) return;
+  const out = document.getElementById('conn-test-result');
+  if (out) out.textContent = 'Sending…';
+  let res;
+  let data = {};
+  try {
+    res = await fetch(CONN_ENDPOINT_PATH, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Ingest-Key': p.token },
+      // A fresh phone each time, so the test always creates a lead and the key's count moves.
+      body: JSON.stringify({ ...CONN_TEST_LEAD, phone: '+9198' + String(10000000 + Math.floor(Math.random() * 89999999)) }),
+      cache: 'no-store',
+    });
+    data = await res.json().catch(() => ({}));
+  } catch (_) {
+    if (out) out.textContent = 'No connection. Check your internet and try again.';
+    return;
+  }
+  let msg;
+  if (res.ok) {
+    msg = data.duplicate
+      ? 'Worked. The test lead was already there, so nothing new was added.'
+      : 'Worked. A test lead was added. Find it in Contacts and delete it when you are done.';
+    route();
+  } else if (res.status === 401) {
+    msg = 'The key was not accepted. Make a new key and try again.';
+  } else if (res.status === 429) {
+    msg = 'Too many tests at once. Wait a minute and try again.';
+  } else {
+    const trace = (data && ((data.error && data.error.trace_id) || data.trace_id)) || 'none';
+    msg = `It did not work (code ${res.status}). Try again. If it keeps failing, send this code to support: ${trace}`;
+  }
+  if (out) out.textContent = msg;
+};
+
+RE.actions['conn-revoke'] = (el) => {
+  modal({
+    title: 'Revoke this key?',
+    body: '<p>Any app that uses this key will stop sending leads right away. You cannot undo this. Make a new key to connect again.</p>',
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn danger" data-act="conn-revoke-do" data-id="${esc(el.dataset.id)}">Revoke key</button>`,
+  });
+};
+
+RE.actions['conn-revoke-do'] = async (el) => {
+  try {
+    await api(`/api/v1/tenant/ingest-keys/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE', body: {} });
+    closeModal();
+    toast('Key revoked', 'ok');
+    route();
+  } catch (_) {}
+};
+
 /* ----------------------------- integrations ------------------------------ */
 RE.views.integrations = async () => {
-  const [res, wh, fab] = await Promise.all([
+  const [res, wh, fab, keys] = await Promise.all([
     api('/api/v1/integrations'),
     api('/api/v1/webhooks'),
     api('/api/v1/connectors').catch(() => ({ presets: {}, connectors: [], inbound_hooks: [], channels: {}, custom_egress_hosts: [] })),
+    api('/api/v1/tenant/ingest-keys', { silent: true }).then((r) => r.keys || []).catch(() => null),
   ]);
   RE._connectorPresets = fab.presets || {};
   const connected = res.integrations.filter((i) => i.status === 'connected');
@@ -36,7 +206,7 @@ RE.views.integrations = async () => {
   return {
     title: 'Integrations & Universal Connectors',
     crumb: `${(fab.connectors || []).length} live profile(s) · ${connected.length} app connector(s) · zero-blockage local twin active`,
-    html: `
+    html: `${connectionsHome(keys)}<details class="adv-details" style="margin-top:18px"><summary class="adv-summary">Advanced: all services and technical settings</summary>
     <div class="page-head">
       <div><h1>Integrations & Universal API Fabric</h1>
         <div class="sub">Zero-blockage architecture: every feature works immediately via the built-in <b>Local Twin</b> (playable WAV voice calls, WhatsApp 24 h window, AI drafting), and hot-swaps to <b>any</b> current or future provider via encrypted presets or Universal JSON-Template HTTP connectors.</div></div>
@@ -139,7 +309,7 @@ RE.views.integrations = async () => {
           <div class="row wrap" style="margin-top:8px">${res.egress_allowlist.map((h) => `<span class="chip grey xs mono">${esc(h)}</span>`).join('')}</div>
         </div>
       </div>
-    </div>`,
+    </div></details>`,
   };
 };
 
