@@ -86,8 +86,8 @@ Checks:
 
 ## 6. What is still open in Phase 1 (part B)
 
-- Desktop sidebar: check group labels and the active state at 861–1180 px wide.
-- Phone "More" sheet: one list, bigger rows, the same order as the sidebar.
+- Desktop sidebar: done. Groups are Daily work, Grow and Setup; Super Admin shows only to the Super Admin. Checked at 861 and 1180 px: 256 px wide, no phone bar. Badges on inactive items were 4.08:1 and are now 14.33:1 (light) and 10.40:1 (dark).
+- Phone "More" sheet: done. It is the same list in the same order as the sidebar, with 44 px rows on phones (they were 40 px).
 - Design tokens: one type scale, one spacing scale and one colour set for light and dark mode, checked for contrast.
 - Empty states on every Today card: each card says what to do next.
 - Mobile Today: confirm the four quick tabs and the first two cards fit on one screen at 390 px.
