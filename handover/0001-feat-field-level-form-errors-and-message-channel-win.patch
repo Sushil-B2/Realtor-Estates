@@ -1,0 +1,281 @@
+From 209dc1301f7ec241ba89d5e3718e88d6a50627b7 Mon Sep 17 00:00:00 2001
+From: Sushil-B2 <252326760+Sushil-B2@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 05:15:42 +0000
+Subject: [PATCH] feat: field-level form errors and message channel windows
+
+- Sign in and new business forms: each field names what is wrong and how to fix it; server errors (duplicate email, short password, wrong password, offline, rate limit) map to the right field with a summary; novalidate so our messages show first; Caps Lock hint.
+- Messages: sub-tabs for All, WhatsApp, SMS, Email, Web chat, Messenger and Instagram DMs. Messenger and Instagram show a not-connected window that says what is needed; no fake data.
+---
+ web/js/core.js      | 107 +++++++++++++++++++++++++++++++++++++++++---
+ web/js/views-ops.js |  78 ++++++++++++++++++++++++--------
+ web/styles.css      |   8 ++++
+ 3 files changed, 168 insertions(+), 25 deletions(-)
+
+diff --git a/web/js/core.js b/web/js/core.js
+index 1367519..86a1887 100644
+--- a/web/js/core.js
++++ b/web/js/core.js
+@@ -1207,18 +1207,21 @@ function renderAuth(mode = 'login') {
+           <button type="button" class="${login ? 'active' : ''}" data-act="auth-mode" data-mode="login">Sign in</button>
+           <button type="button" class="${login ? '' : 'active'}" data-act="auth-mode" data-mode="signup">New business</button>
+         </div>
+-        <form data-form="${login ? 'login' : 'signup'}" autocomplete="on">
+-          ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers"></div>
+-          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh"></div>`}
++        <form data-form="${login ? 'login' : 'signup'}" autocomplete="on" novalidate>
++          ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers" aria-describedby="org-msg"><div class="field-msg" id="org-msg"></div></div>
++          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh" aria-describedby="nm-msg"><div class="field-msg" id="nm-msg"></div></div>`}
+           <div class="field"><label for="email">Work email</label>
+-            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in"></div>
++            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in" aria-describedby="email-msg"><div class="field-msg" id="email-msg"></div></div>
+           <div class="field"><label for="pw">Password</label>
+             <div class="pw-wrap">
+-              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}">
++              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
+               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
+             </div>
+-            ${login ? '' : '<div class="hint">At least 10 characters.</div>'}
++            ${login ? '' : '<div class="hint" id="pw-hint">At least 10 characters. Passwords are case-sensitive.</div>'}
++            <div class="field-msg" id="pw-msg"></div>
++            <div class="field-msg field-warn" id="pw-caps" hidden>Caps Lock is on. Passwords are case-sensitive.</div>
+           </div>
++          <div class="form-summary" id="auth-summary" role="alert" hidden></div>
+           <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
+         </form>
+         ${login ? `<div class="demo-creds">
+@@ -1605,6 +1608,8 @@ document.addEventListener('submit', async (e) => {
+   const payload = Object.fromEntries(fd.entries());
+ 
+   if (kind === 'login' || kind === 'signup') {
++    authClearErrors(form);
++    if (!authValidate(kind, payload, form)) return;
+     const btn = form.querySelector('button[type=submit]');
+     const origHtml = btn ? btn.innerHTML : 'Sign in';
+     if (btn) {
+@@ -1632,7 +1637,7 @@ document.addEventListener('submit', async (e) => {
+       else await route({ force: true });
+       toast(`Welcome back, ${(res.user && res.user.name ? res.user.name : 'Operator').split(' ')[0]}`, 'ok');
+     } catch (err) {
+-      toast(err.message || 'Sign-in failed', 'err');
++      authErrorToUi(form, kind, err);
+       if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+     } finally {
+       setNavLoading(false);
+@@ -1825,3 +1830,91 @@ function containDialogFocus(root) {
+     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+   });
+ }
++
++
++/* ---- Step 5: form messages. Say what is wrong, next to the field, and what to do next. ---- */
++const AUTH_MSG_IDS = {
++  org_name: ['org', 'org-msg'],
++  name: ['nm', 'nm-msg'],
++  email: ['email', 'email-msg'],
++  password: ['pw', 'pw-msg'],
++};
++function authSetFieldMsg(form, field, text) {
++  const ids = AUTH_MSG_IDS[field];
++  if (!ids) return false;
++  const input = form.querySelector('#' + ids[0]);
++  const msg = form.querySelector('#' + ids[1]);
++  if (!input || !msg) return false;
++  msg.textContent = text || '';
++  input.setAttribute('aria-invalid', text ? 'true' : 'false');
++  input.classList.toggle('is-invalid', !!text);
++  return true;
++}
++function authSummary(form, text) {
++  const box = form.querySelector('#auth-summary');
++  if (!box) return;
++  box.textContent = text || '';
++  box.hidden = !text;
++}
++function authClearErrors(form) {
++  Object.keys(AUTH_MSG_IDS).forEach((f) => authSetFieldMsg(form, f, ''));
++  authSummary(form, '');
++}
++function authFocusFirstInvalid(form) {
++  const bad = form.querySelector('[aria-invalid="true"]');
++  if (bad) bad.focus();
++}
++function authValidate(kind, payload, form) {
++  let ok = true;
++  const email = String(payload.email || '').trim();
++  if (!email) {
++    authSetFieldMsg(form, 'email', 'Type your work email, for example you@yourcompany.in.'); ok = false;
++  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
++    authSetFieldMsg(form, 'email', 'This email looks incomplete. Check for the @ sign and a dot after the domain, for example you@yourcompany.in.'); ok = false;
++  }
++  if (kind === 'signup') {
++    if (!String(payload.org_name || '').trim()) { authSetFieldMsg(form, 'org_name', 'Type your business name. Buyers will see it on your documents.'); ok = false; }
++    if (!String(payload.name || '').trim()) { authSetFieldMsg(form, 'name', 'Type your name, so your team knows who owns this account.'); ok = false; }
++    const pw = String(payload.password || '');
++    if (pw.length < 10) { authSetFieldMsg(form, 'password', `Use at least 10 characters. You have ${pw.length} so far.`); ok = false; }
++  } else if (!payload.password) {
++    authSetFieldMsg(form, 'password', 'Type your password. Passwords are case-sensitive.'); ok = false;
++  }
++  if (!ok) {
++    authSummary(form, 'Fix the highlighted field, then try again.');
++    authFocusFirstInvalid(form);
++  }
++  return ok;
++}
++function authErrorToUi(form, kind, err) {
++  authClearErrors(form);
++  const status = err && err.status;
++  const code = err && err.code;
++  const msg = (err && err.message) || '';
++  if (!status) {
++    authSummary(form, "You appear to be offline, or the connection dropped. Check your internet connection, then press the button again. Nothing was saved.");
++  } else if (status === 429) {
++    authSummary(form, 'Too many attempts from this device. Wait a few minutes, then try again.');
++  } else if (code === 'UNAUTHENTICATED' || status === 401) {
++    authSetFieldMsg(form, 'password', 'Email or password is incorrect. Check the email spelling, then type the password again. Passwords are case-sensitive.');
++    authSummary(form, msg && /SSO/i.test(msg) ? msg : 'We cannot tell which one is wrong. Check both fields, then try again.');
++  } else if (code === 'DUPLICATE_ACCOUNT' || status === 409) {
++    authSetFieldMsg(form, 'email', 'An account with this email already exists. Sign in instead, or use a different work email.');
++    authSummary(form, 'This email is already registered. Switch to Sign in to continue, or use another email.');
++  } else if (code === 'WEAK_PASSWORD' || status === 422) {
++    authSetFieldMsg(form, 'password', 'Use at least 10 characters. Longer phrases are safer, for example two or three words.');
++    authSummary(form, 'The password is too short. Fix the highlighted field, then try again.');
++  } else if (code === 'VALIDATION_FAILED' || status === 400) {
++    if (/email/i.test(msg)) authSetFieldMsg(form, 'email', msg + ' Check the spelling, for example you@yourcompany.in.');
++    else if (/password/i.test(msg)) authSetFieldMsg(form, 'password', msg);
++    authSummary(form, msg || 'Check the highlighted field, then try again.');
++  } else {
++    authSummary(form, (msg || 'Something went wrong on our side.') + ' Try again in a minute.');
++  }
++  authFocusFirstInvalid(form);
++}
++document.addEventListener('keyup', (e) => {
++  if (!e.target || e.target.id !== 'pw' || typeof e.getModifierState !== 'function') return;
++  const caps = document.getElementById('pw-caps');
++  if (caps) caps.hidden = !e.getModifierState('CapsLock');
++});
+diff --git a/web/js/views-ops.js b/web/js/views-ops.js
+index c95608b..a7858bd 100644
+--- a/web/js/views-ops.js
++++ b/web/js/views-ops.js
+@@ -684,26 +684,49 @@ RE.actions['revoke-buyer-portal'] = async (el) => {
+ };
+ 
+ /* --------------------------------- inbox --------------------------------- */
++const INBOX_CHANNELS = [
++  { id: 'all', label: 'All' },
++  { id: 'whatsapp', label: 'WhatsApp', help: 'Connect WhatsApp in Connections. Buyers who message your WhatsApp number appear here.' },
++  { id: 'sms', label: 'SMS', help: 'Connect your SMS sender in Connections. Replies to your texts appear here.' },
++  { id: 'email', label: 'Email', help: 'Connect a mailbox in Connections. Replies from buyers appear here.' },
++  { id: 'webchat', label: 'Web chat', help: 'Chats from your website chat box appear here.' },
++  { id: 'messenger', label: 'Messenger', headline: 'Messenger is not connected yet', unavailable: true, help: 'Facebook Messenger needs a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
++  { id: 'instagram', label: 'Instagram DMs', headline: 'Instagram DMs are not connected yet', unavailable: true, help: 'Instagram direct messages need a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
++];
++
+ RE.views.inbox = async () => {
+   const res = await api('/api/v1/inbox');
+   RE.state.threads = res.threads;
+   RE.state.inboxBadge = res.threads.filter((t) => t.unread).length;
+-  const first = RE.state.activeThread || (res.threads[0] && res.threads[0].contact_id);
+-  let detail = null;
+-  if (first) detail = await api('/api/v1/inbox/' + first);
+-  RE.state.activeThread = first;
+-
+-  return {
+-    title: 'Messages',
+-    crumb: '',
+-    html: `
+-    <div class="page-head">
+-      <div><h1>Messages</h1></div>
+-      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
+-    </div>
+-    <div class="card" style="overflow:hidden">
+-      <div class="inbox">
+-        <div class="threads">${res.threads.map((t) => `<div class="thread ${t.contact_id === first ? 'active' : ''}" data-act="open-thread" data-id="${esc(t.contact_id)}">
++  const chId = RE.state.inboxChannel || 'all';
++  const chDef = INBOX_CHANNELS.find((c) => c.id === chId) || INBOX_CHANNELS[0];
++  const chOf = (t) => String(t.channel || '').toLowerCase();
++  const countOf = (id) => (id === 'all' ? res.threads.length : res.threads.filter((t) => chOf(t) === id).length);
++  const tabs = `<div class="subtabs" role="tablist" aria-label="Message channels">${INBOX_CHANNELS.map((c) => {
++    const on = c.id === chId;
++    const tail = c.unavailable ? '<span class="chip grey xs">Not connected</span>' : `<span class="xs muted">${countOf(c.id)}</span>`;
++    return `<button type="button" role="tab" class="subtab ${on ? 'active' : ''}" aria-selected="${on ? 'true' : 'false'}" data-act="inbox-channel" data-ch="${esc(c.id)}">${esc(c.label)} ${tail}</button>`;
++  }).join('')}</div>`;
++
++  let body;
++  if (chDef.unavailable) {
++    body = `<div style="padding:20px"><h2 style="margin:0 0 8px">${esc(chDef.headline)}</h2>
++      <p class="muted" style="margin:0 0 14px">${esc(chDef.help)}</p>
++      <a class="btn sm" href="#/integrations">Open Connections</a></div>`;
++  } else {
++    const shown = chId === 'all' ? res.threads : res.threads.filter((t) => chOf(t) === chId);
++    const first = shown.some((t) => t.contact_id === RE.state.activeThread) ? RE.state.activeThread : (shown[0] && shown[0].contact_id);
++    let detail = null;
++    if (first) detail = await api('/api/v1/inbox/' + first);
++    RE.state.activeThread = first;
++    if (!shown.length) {
++      body = `<div style="padding:20px"><div class="empty">${chId === 'all'
++        ? 'No messages yet. Add a lead, or connect WhatsApp in Connections so buyers can reach you here.'
++        : esc(chDef.help)}</div>
++        <p style="margin-top:12px"><a class="btn sm" href="#/integrations">Open Connections</a></p></div>`;
++    } else {
++      body = `<div class="inbox">
++        <div class="threads">${shown.map((t) => `<div class="thread ${t.contact_id === first ? 'active' : ''}" data-act="open-thread" data-id="${esc(t.contact_id)}">
+           <div class="top"><span class="name">${esc(t.contact_name)}</span>
+             ${t.unread ? '<span class="chip brand xs">New</span>' : ''}
+             <span class="when">${timeAgo(t.last_at)}</span></div>
+@@ -716,8 +739,20 @@ RE.views.inbox = async () => {
+         <aside class="inbox-context" aria-label="Buyer context">
+           ${detail?.contact ? `<h2>About this buyer</h2><dl class="kv" style="margin-top:16px"><dt>Buyer</dt><dd>${esc(detail.contact.name)}</dd><dt>Stage</dt><dd>${stageChip(detail.contact.stage)}</dd><dt>Budget</dt><dd>${fmtMoney(detail.contact.budget_max, false)}</dd><dt>City</dt><dd>${esc(detail.contact.city || '—')}</dd><dt>OK to contact</dt><dd>${esc(({ granted: 'Yes', withdrawn: 'No — they said stop', denied: 'No' })[detail.contact.consent?.status] || 'Not yet')}</dd></dl><p class="muted small" style="margin:16px 0">Numbers stay hidden. A message is sent only if the buyer said yes and it is not quiet hours.</p>` : '<div class="empty">Pick a chat to see the buyer here.</div>'}
+         </aside>
+-      </div>
+-    </div>`,
++      </div>`;
++    }
++  }
++
++  return {
++    title: 'Messages',
++    crumb: '',
++    html: `
++    <div class="page-head">
++      <div><h1>Messages</h1></div>
++      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
++    </div>
++    ${tabs}
++    <div class="card" style="overflow:hidden">${body}</div>`,
+   };
+ };
+ 
+@@ -1047,6 +1082,13 @@ Object.assign(RE.actions, {
+ 
+   async 'open-thread-inline'() {},
+ 
++  async 'inbox-channel'(el) {
++    RE.state.inboxChannel = el.dataset.ch || 'all';
++    RE.state.activeThread = null;
++    const view = await RE.views.inbox();
++    renderShell(view.html, { title: view.title, crumb: view.crumb });
++  },
++
+   'form:send-msg': async (payload, form) => {
+     const cid = form.dataset.contact;
+     try {
+diff --git a/web/styles.css b/web/styles.css
+index 232f5fd..f76e441 100644
+--- a/web/styles.css
++++ b/web/styles.css
+@@ -1185,3 +1185,11 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
+ @media (max-width: 860px) {
+   .nav-item { min-height: 44px; }
+ }
++
++/* Step 5: inline field messages and form summary */
++.field-msg { font-size: 13px; line-height: 1.4; color: var(--danger); margin-top: 6px; }
++.field-msg:empty { display: none; }
++.field-msg.field-warn { color: var(--amber); }
++.input.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
++.form-summary { background: color-mix(in srgb, var(--danger) 8%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 0 0 14px; }
++.form-summary[hidden], .field-msg[hidden] { display: none !important; }
+-- 
+2.47.3
+

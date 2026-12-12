@@ -1,0 +1,63 @@
+From 06a3b69a3151bd40f291ad32230adc2cc3fb3cfa Mon Sep 17 00:00:00 2001
+From: Sushil-B2 <252326760+Sushil-B2@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:23:51 +0000
+Subject: [PATCH] chore: bump asset version to 1.44.0
+
+---
+ web/index.html | 14 +++++++-------
+ web/sw.js      |  4 ++--
+ 2 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/web/index.html b/web/index.html
+index ea7242e..50dee51 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -14,7 +14,7 @@
+ <link rel="manifest" href="/manifest.webmanifest">
+ <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+ <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+-<link rel="stylesheet" href="/styles.css?v=1.43.0">
++<link rel="stylesheet" href="/styles.css?v=1.44.0">
+ </head>
+ <body>
+ <div id="nav-progress" aria-hidden="true"></div>
+@@ -95,11 +95,11 @@
+ <div id="drawer-root"></div>
+ <div id="toasts" role="status" aria-live="polite"></div>
+ <div id="offline">You are offline. You can look around; changes will wait until you are back online.</div>
+-<script src="/js/core.js?v=1.43.0" defer></script>
+-<script src="/js/views-ops.js?v=1.43.0" defer></script>
+-<script src="/js/views-ai.js?v=1.43.0" defer></script>
+-<script src="/js/views-growth.js?v=1.43.0" defer></script>
+-<script src="/js/views-platform.js?v=1.43.0" defer></script>
+-<script src="/js/views-workspaces.js?v=1.43.0" defer></script>
++<script src="/js/core.js?v=1.44.0" defer></script>
++<script src="/js/views-ops.js?v=1.44.0" defer></script>
++<script src="/js/views-ai.js?v=1.44.0" defer></script>
++<script src="/js/views-growth.js?v=1.44.0" defer></script>
++<script src="/js/views-platform.js?v=1.44.0" defer></script>
++<script src="/js/views-workspaces.js?v=1.44.0" defer></script>
+ </body>
+ </html>
+diff --git a/web/sw.js b/web/sw.js
+index c97c648..1163477 100644
+--- a/web/sw.js
++++ b/web/sw.js
+@@ -7,12 +7,12 @@
+      agent can re-open a brochure page with no signal.
+    - Offline: JSON error for API calls, cached shell for navigation. */
+ 
+-const VERSION = 're-v1.43.0-sidebar';
++const VERSION = 're-v1.44.0';
+ const SHELL = `${VERSION}-shell`;
+ const PUBLIC = `${VERSION}-public`;
+ 
+ // Same `?v=` as web/index.html, so a new release never mixes old and new files.
+-const ASSET_V = '1.43.0';
++const ASSET_V = '1.44.0';
+ const SHELL_ASSETS = [
+   '/',
+   '/index.html',
+-- 
+2.47.3
+
