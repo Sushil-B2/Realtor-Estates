@@ -1207,18 +1207,21 @@ function renderAuth(mode = 'login') {
           <button type="button" class="${login ? 'active' : ''}" data-act="auth-mode" data-mode="login">Sign in</button>
           <button type="button" class="${login ? '' : 'active'}" data-act="auth-mode" data-mode="signup">New business</button>
         </div>
-        <form data-form="${login ? 'login' : 'signup'}" autocomplete="on">
-          ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers"></div>
-          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh"></div>`}
+        <form data-form="${login ? 'login' : 'signup'}" autocomplete="on" novalidate>
+          ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers" aria-describedby="org-msg"><div class="field-msg" id="org-msg"></div></div>
+          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh" aria-describedby="nm-msg"><div class="field-msg" id="nm-msg"></div></div>`}
           <div class="field"><label for="email">Work email</label>
-            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in"></div>
+            <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in" aria-describedby="email-msg"><div class="field-msg" id="email-msg"></div></div>
           <div class="field"><label for="pw">Password</label>
             <div class="pw-wrap">
-              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}">
+              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
-            ${login ? '' : '<div class="hint">At least 10 characters.</div>'}
+            ${login ? '' : '<div class="hint" id="pw-hint">At least 10 characters. Passwords are case-sensitive.</div>'}
+            <div class="field-msg" id="pw-msg"></div>
+            <div class="field-msg field-warn" id="pw-caps" hidden>Caps Lock is on. Passwords are case-sensitive.</div>
           </div>
+          <div class="form-summary" id="auth-summary" role="alert" hidden></div>
           <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
         </form>
         ${login ? `<div class="demo-creds">
@@ -1605,6 +1608,8 @@ document.addEventListener('submit', async (e) => {
   const payload = Object.fromEntries(fd.entries());
 
   if (kind === 'login' || kind === 'signup') {
+    authClearErrors(form);
+    if (!authValidate(kind, payload, form)) return;
     const btn = form.querySelector('button[type=submit]');
     const origHtml = btn ? btn.innerHTML : 'Sign in';
     if (btn) {
@@ -1632,7 +1637,7 @@ document.addEventListener('submit', async (e) => {
       else await route({ force: true });
       toast(`Welcome back, ${(res.user && res.user.name ? res.user.name : 'Operator').split(' ')[0]}`, 'ok');
     } catch (err) {
-      toast(err.message || 'Sign-in failed', 'err');
+      authErrorToUi(form, kind, err);
       if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
     } finally {
       setNavLoading(false);
@@ -1825,3 +1830,91 @@ function containDialogFocus(root) {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
 }
+
+
+/* ---- Step 5: form messages. Say what is wrong, next to the field, and what to do next. ---- */
+const AUTH_MSG_IDS = {
+  org_name: ['org', 'org-msg'],
+  name: ['nm', 'nm-msg'],
+  email: ['email', 'email-msg'],
+  password: ['pw', 'pw-msg'],
+};
+function authSetFieldMsg(form, field, text) {
+  const ids = AUTH_MSG_IDS[field];
+  if (!ids) return false;
+  const input = form.querySelector('#' + ids[0]);
+  const msg = form.querySelector('#' + ids[1]);
+  if (!input || !msg) return false;
+  msg.textContent = text || '';
+  input.setAttribute('aria-invalid', text ? 'true' : 'false');
+  input.classList.toggle('is-invalid', !!text);
+  return true;
+}
+function authSummary(form, text) {
+  const box = form.querySelector('#auth-summary');
+  if (!box) return;
+  box.textContent = text || '';
+  box.hidden = !text;
+}
+function authClearErrors(form) {
+  Object.keys(AUTH_MSG_IDS).forEach((f) => authSetFieldMsg(form, f, ''));
+  authSummary(form, '');
+}
+function authFocusFirstInvalid(form) {
+  const bad = form.querySelector('[aria-invalid="true"]');
+  if (bad) bad.focus();
+}
+function authValidate(kind, payload, form) {
+  let ok = true;
+  const email = String(payload.email || '').trim();
+  if (!email) {
+    authSetFieldMsg(form, 'email', 'Type your work email, for example you@yourcompany.in.'); ok = false;
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    authSetFieldMsg(form, 'email', 'This email looks incomplete. Check for the @ sign and a dot after the domain, for example you@yourcompany.in.'); ok = false;
+  }
+  if (kind === 'signup') {
+    if (!String(payload.org_name || '').trim()) { authSetFieldMsg(form, 'org_name', 'Type your business name. Buyers will see it on your documents.'); ok = false; }
+    if (!String(payload.name || '').trim()) { authSetFieldMsg(form, 'name', 'Type your name, so your team knows who owns this account.'); ok = false; }
+    const pw = String(payload.password || '');
+    if (pw.length < 10) { authSetFieldMsg(form, 'password', `Use at least 10 characters. You have ${pw.length} so far.`); ok = false; }
+  } else if (!payload.password) {
+    authSetFieldMsg(form, 'password', 'Type your password. Passwords are case-sensitive.'); ok = false;
+  }
+  if (!ok) {
+    authSummary(form, 'Fix the highlighted field, then try again.');
+    authFocusFirstInvalid(form);
+  }
+  return ok;
+}
+function authErrorToUi(form, kind, err) {
+  authClearErrors(form);
+  const status = err && err.status;
+  const code = err && err.code;
+  const msg = (err && err.message) || '';
+  if (!status) {
+    authSummary(form, "You appear to be offline, or the connection dropped. Check your internet connection, then press the button again. Nothing was saved.");
+  } else if (status === 429) {
+    authSummary(form, 'Too many attempts from this device. Wait a few minutes, then try again.');
+  } else if (code === 'UNAUTHENTICATED' || status === 401) {
+    authSetFieldMsg(form, 'password', 'Email or password is incorrect. Check the email spelling, then type the password again. Passwords are case-sensitive.');
+    authSummary(form, msg && /SSO/i.test(msg) ? msg : 'We cannot tell which one is wrong. Check both fields, then try again.');
+  } else if (code === 'DUPLICATE_ACCOUNT' || status === 409) {
+    authSetFieldMsg(form, 'email', 'An account with this email already exists. Sign in instead, or use a different work email.');
+    authSummary(form, 'This email is already registered. Switch to Sign in to continue, or use another email.');
+  } else if (code === 'WEAK_PASSWORD' || status === 422) {
+    authSetFieldMsg(form, 'password', 'Use at least 10 characters. Longer phrases are safer, for example two or three words.');
+    authSummary(form, 'The password is too short. Fix the highlighted field, then try again.');
+  } else if (code === 'VALIDATION_FAILED' || status === 400) {
+    if (/email/i.test(msg)) authSetFieldMsg(form, 'email', msg + ' Check the spelling, for example you@yourcompany.in.');
+    else if (/password/i.test(msg)) authSetFieldMsg(form, 'password', msg);
+    authSummary(form, msg || 'Check the highlighted field, then try again.');
+  } else {
+    authSummary(form, (msg || 'Something went wrong on our side.') + ' Try again in a minute.');
+  }
+  authFocusFirstInvalid(form);
+}
+document.addEventListener('keyup', (e) => {
+  if (!e.target || e.target.id !== 'pw' || typeof e.getModifierState !== 'function') return;
+  const caps = document.getElementById('pw-caps');
+  if (caps) caps.hidden = !e.getModifierState('CapsLock');
+});

@@ -1185,3 +1185,11 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
 @media (max-width: 860px) {
   .nav-item { min-height: 44px; }
 }
+
+/* Step 5: inline field messages and form summary */
+.field-msg { font-size: 13px; line-height: 1.4; color: var(--danger); margin-top: 6px; }
+.field-msg:empty { display: none; }
+.field-msg.field-warn { color: var(--amber); }
+.input.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.form-summary { background: color-mix(in srgb, var(--danger) 8%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 0 0 14px; }
+.form-summary[hidden], .field-msg[hidden] { display: none !important; }

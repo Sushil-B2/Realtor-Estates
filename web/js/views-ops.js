@@ -684,26 +684,49 @@ RE.actions['revoke-buyer-portal'] = async (el) => {
 };
 
 /* --------------------------------- inbox --------------------------------- */
+const INBOX_CHANNELS = [
+  { id: 'all', label: 'All' },
+  { id: 'whatsapp', label: 'WhatsApp', help: 'Connect WhatsApp in Connections. Buyers who message your WhatsApp number appear here.' },
+  { id: 'sms', label: 'SMS', help: 'Connect your SMS sender in Connections. Replies to your texts appear here.' },
+  { id: 'email', label: 'Email', help: 'Connect a mailbox in Connections. Replies from buyers appear here.' },
+  { id: 'webchat', label: 'Web chat', help: 'Chats from your website chat box appear here.' },
+  { id: 'messenger', label: 'Messenger', headline: 'Messenger is not connected yet', unavailable: true, help: 'Facebook Messenger needs a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
+  { id: 'instagram', label: 'Instagram DMs', headline: 'Instagram DMs are not connected yet', unavailable: true, help: 'Instagram direct messages need a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
+];
+
 RE.views.inbox = async () => {
   const res = await api('/api/v1/inbox');
   RE.state.threads = res.threads;
   RE.state.inboxBadge = res.threads.filter((t) => t.unread).length;
-  const first = RE.state.activeThread || (res.threads[0] && res.threads[0].contact_id);
-  let detail = null;
-  if (first) detail = await api('/api/v1/inbox/' + first);
-  RE.state.activeThread = first;
+  const chId = RE.state.inboxChannel || 'all';
+  const chDef = INBOX_CHANNELS.find((c) => c.id === chId) || INBOX_CHANNELS[0];
+  const chOf = (t) => String(t.channel || '').toLowerCase();
+  const countOf = (id) => (id === 'all' ? res.threads.length : res.threads.filter((t) => chOf(t) === id).length);
+  const tabs = `<div class="subtabs" role="tablist" aria-label="Message channels">${INBOX_CHANNELS.map((c) => {
+    const on = c.id === chId;
+    const tail = c.unavailable ? '<span class="chip grey xs">Not connected</span>' : `<span class="xs muted">${countOf(c.id)}</span>`;
+    return `<button type="button" role="tab" class="subtab ${on ? 'active' : ''}" aria-selected="${on ? 'true' : 'false'}" data-act="inbox-channel" data-ch="${esc(c.id)}">${esc(c.label)} ${tail}</button>`;
+  }).join('')}</div>`;
 
-  return {
-    title: 'Messages',
-    crumb: '',
-    html: `
-    <div class="page-head">
-      <div><h1>Messages</h1></div>
-      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
-    </div>
-    <div class="card" style="overflow:hidden">
-      <div class="inbox">
-        <div class="threads">${res.threads.map((t) => `<div class="thread ${t.contact_id === first ? 'active' : ''}" data-act="open-thread" data-id="${esc(t.contact_id)}">
+  let body;
+  if (chDef.unavailable) {
+    body = `<div style="padding:20px"><h2 style="margin:0 0 8px">${esc(chDef.headline)}</h2>
+      <p class="muted" style="margin:0 0 14px">${esc(chDef.help)}</p>
+      <a class="btn sm" href="#/integrations">Open Connections</a></div>`;
+  } else {
+    const shown = chId === 'all' ? res.threads : res.threads.filter((t) => chOf(t) === chId);
+    const first = shown.some((t) => t.contact_id === RE.state.activeThread) ? RE.state.activeThread : (shown[0] && shown[0].contact_id);
+    let detail = null;
+    if (first) detail = await api('/api/v1/inbox/' + first);
+    RE.state.activeThread = first;
+    if (!shown.length) {
+      body = `<div style="padding:20px"><div class="empty">${chId === 'all'
+        ? 'No messages yet. Add a lead, or connect WhatsApp in Connections so buyers can reach you here.'
+        : esc(chDef.help)}</div>
+        <p style="margin-top:12px"><a class="btn sm" href="#/integrations">Open Connections</a></p></div>`;
+    } else {
+      body = `<div class="inbox">
+        <div class="threads">${shown.map((t) => `<div class="thread ${t.contact_id === first ? 'active' : ''}" data-act="open-thread" data-id="${esc(t.contact_id)}">
           <div class="top"><span class="name">${esc(t.contact_name)}</span>
             ${t.unread ? '<span class="chip brand xs">New</span>' : ''}
             <span class="when">${timeAgo(t.last_at)}</span></div>
@@ -716,8 +739,20 @@ RE.views.inbox = async () => {
         <aside class="inbox-context" aria-label="Buyer context">
           ${detail?.contact ? `<h2>About this buyer</h2><dl class="kv" style="margin-top:16px"><dt>Buyer</dt><dd>${esc(detail.contact.name)}</dd><dt>Stage</dt><dd>${stageChip(detail.contact.stage)}</dd><dt>Budget</dt><dd>${fmtMoney(detail.contact.budget_max, false)}</dd><dt>City</dt><dd>${esc(detail.contact.city || '—')}</dd><dt>OK to contact</dt><dd>${esc(({ granted: 'Yes', withdrawn: 'No — they said stop', denied: 'No' })[detail.contact.consent?.status] || 'Not yet')}</dd></dl><p class="muted small" style="margin:16px 0">Numbers stay hidden. A message is sent only if the buyer said yes and it is not quiet hours.</p>` : '<div class="empty">Pick a chat to see the buyer here.</div>'}
         </aside>
-      </div>
-    </div>`,
+      </div>`;
+    }
+  }
+
+  return {
+    title: 'Messages',
+    crumb: '',
+    html: `
+    <div class="page-head">
+      <div><h1>Messages</h1></div>
+      <div class="actions"><button class="btn primary" data-act="new-lead">${icon('plus')}New lead</button></div>
+    </div>
+    ${tabs}
+    <div class="card" style="overflow:hidden">${body}</div>`,
   };
 };
 
@@ -1046,6 +1081,13 @@ Object.assign(RE.actions, {
   },
 
   async 'open-thread-inline'() {},
+
+  async 'inbox-channel'(el) {
+    RE.state.inboxChannel = el.dataset.ch || 'all';
+    RE.state.activeThread = null;
+    const view = await RE.views.inbox();
+    renderShell(view.html, { title: view.title, crumb: view.crumb });
+  },
 
   'form:send-msg': async (payload, form) => {
     const cid = form.dataset.contact;
