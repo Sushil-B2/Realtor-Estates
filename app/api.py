@@ -45,6 +45,8 @@ from . import media as md
 from . import proofing as pf
 from . import totp as totpmod
 from . import sessions as sess
+from . import account_recovery as rec_mod
+from . import email_sender as mail_mod
 from . import stepup
 from . import payment_gateways as pg_mod
 from . import platform_admin as pa_mod
@@ -1009,6 +1011,90 @@ def security_step_up(ctx: Ctx) -> dict:
             "anything a token can do without a person present",
         ],
     }
+
+
+@route("POST", r"/api/v1/auth/recover/request", public=True, bucket="auth")
+def auth_recover_request(ctx: Ctx) -> dict:
+    """Ask for a reset link. The answer is the same whether or not the address has an account."""
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    email = ctx.body_str("email", 254, required=True).lower()
+    if not sec.valid_email(email):
+        raise ApiError(422, "RECOVER_EMAIL_INVALID", rec_mod.MSG["bad_email"])
+    allowed, _left, retry = sec.LIMITER.check("recover_request", sec.sha256_hex(email)[:32])
+    if not allowed:
+        raise ApiError(429, "RATE_LIMITED", f"Too many reset requests for this address. Try again in {retry} seconds.")
+    # Delivery depends on the platform's email setup only, never on the account, so the
+    # answer cannot be used to find out which addresses have an account.
+    ready, _why = mail_mod.configured()
+    base_url = cfg.get("APP_PUBLIC_URL", "")
+    if not ready or not base_url:
+        return {"ok": True, "delivery": "not_sent", "message": rec_mod.MSG["not_sent"]}
+    users = [u for u in ctx.store.db["users"]
+             if u["email"] == email and u.get("active", True) and u.get("password_hash")]
+    if len(users) == 1:
+        u = users[0]
+        token = rec_mod.new_token()
+        # A new request replaces any older link, so only the newest one works.
+        ctx.store.update("users", u["tenant_id"], u["id"],
+                         {"reset": {"h": rec_mod.token_hash(token), "exp": now() + rec_mod.TOKEN_TTL_SECONDS,
+                                    "used_at": 0}})
+        result = mail_mod.send(email, rec_mod.EMAIL_SUBJECT, rec_mod.email_text(rec_mod.link_for(base_url, token)))
+        ctx.store.audit(u["tenant_id"], email, "auth.reset_requested", u["id"],
+                        {"ip": ctx.client_ip, "delivery": result["status"]})
+    return {"ok": True, "delivery": "sent", "message": rec_mod.MSG["sent"]}
+
+
+@route("POST", r"/api/v1/auth/recover/confirm", public=True, bucket="auth")
+def auth_recover_confirm(ctx: Ctx) -> dict:
+    """Set a new password with a valid link. Two-factor owners also need a current code."""
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    token = sec.clean(ctx.body.get("token", "") or "", 200)
+    u = rec_mod.find_user_by_token(ctx.store.db["users"], token)
+    if not u:
+        raise ApiError(400, "RESET_LINK_USED", rec_mod.MSG["used"])
+    r = u.get("reset") or {}
+    if int(r.get("exp") or 0) < now():
+        raise ApiError(400, "RESET_LINK_EXPIRED", rec_mod.MSG["expired"])
+    password = str(ctx.body.get("password", ""))[:200]
+    if len(password) < sec.NEW_PASSWORD_MIN:
+        raise ApiError(422, "RESET_PASSWORD_SHORT", rec_mod.MSG["short"])
+    if u.get("mfa_enrolled") and u.get("mfa_secret"):
+        _mfa_check_user(ctx, u, recovery=_body_recovery(ctx))
+        recovery = str(ctx.body.get("recovery_code", "") or "")[:20]
+        code = str(ctx.body.get("code", "") or "")[:20]
+        if not code and not recovery:
+            raise ApiError(422, "RESET_CODE_REQUIRED", rec_mod.MSG["code_needed"])
+        if recovery:
+            codes = list(u.get("mfa_recovery") or [])
+            target = sec.blind_token(totpmod.normalise_recovery_code(recovery))
+            hit = next((c for c in codes if sec.hmac.compare_digest(c.get("h", ""), target)
+                        and not c.get("used_at")), None)
+            if not hit:
+                _mfa_failed(ctx, u, "recovery_code_invalid")
+                raise ApiError(401, "RESET_CODE_WRONG", rec_mod.MSG["recovery_wrong"])
+            hit["used_at"] = now()
+            ctx.store.update("users", u["tenant_id"], u["id"], {"mfa_recovery": codes})
+        else:
+            verdict = _mfa_verify(_mfa_secret(u), code,
+                                  last_step=int(u["mfa_last_step"]) if u.get("mfa_last_step") else None)
+            if not verdict["ok"]:
+                _mfa_failed(ctx, u, verdict["reason"])
+                raise ApiError(401, "RESET_CODE_WRONG",
+                               rec_mod.MSG["code_wrong"] if verdict["reason"] == "code_incorrect"
+                               else rec_mod.MSG["code_reused"])
+            ctx.store.update("users", u["tenant_id"], u["id"], {"mfa_last_step": int(verdict["step"])})
+    ctx.store.update("users", u["tenant_id"], u["id"], {
+        "password_hash": sec.hash_password(password),
+        "reset": {"h": "", "exp": 0, "used_at": now()},
+        "failed_attempts": 0,
+        "locked_until": 0,
+    })
+    sess.revoke_all(ctx.store, u["tenant_id"], u["id"], "password_reset")
+    ctx.store.audit(u["tenant_id"], u["email"], "auth.password_reset", u["id"],
+                    {"ip": ctx.client_ip, "mfa": bool(u.get("mfa_enrolled"))})
+    return {"ok": True, "message": rec_mod.MSG["done"]}
 
 
 @route("GET", r"/api/v1/auth/mfa")
@@ -10277,7 +10363,7 @@ def accessibility_audit_route(ctx: Ctx) -> dict:
 # Dispatch
 # ==========================================================================
 PUBLIC_PATHS = {"/api/v1/auth/login", "/api/v1/auth/signup", "/api/v1/auth/login/mfa",
-                "/api/v1/auth/refresh"}
+                "/api/v1/auth/refresh", "/api/v1/auth/recover/request", "/api/v1/auth/recover/confirm"}
 
 
 def resolve(method: str, path: str):

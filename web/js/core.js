@@ -1190,6 +1190,7 @@ function authHeroHtml() {
 }
 
 function renderAuth(mode = 'login') {
+  if (mode === 'help' || mode === 'reset') return renderAuthRecovery(mode);
   stopLiveSync();
   closeDrawer();
   closeModal();
@@ -1224,6 +1225,7 @@ function renderAuth(mode = 'login') {
           <div class="form-summary" id="auth-summary" role="alert" hidden></div>
           <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
         </form>
+        ${login ? '<p style="margin:12px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="help">Need help signing in?</button></p>' : ''}
         ${login ? `<div class="demo-creds">
           <div class="demo-title">Try the demo as</div>
           <div class="role-grid">
@@ -1246,6 +1248,148 @@ function renderAuth(mode = 'login') {
       </div>
     </main>
   </div>`;
+}
+
+/* ---------------- Forgot email or password (help and reset screens) ---------------- */
+function recoverMsg(form, name, text) {
+  const box = form.querySelector(`[data-msg="${name}"]`);
+  const input = form.querySelector(`[name="${name}"]`);
+  if (box) box.textContent = text || '';
+  if (input) {
+    input.setAttribute('aria-invalid', text ? 'true' : 'false');
+    input.classList.toggle('is-invalid', !!text);
+  }
+}
+function recoverSummary(form, text, tone = 'error') {
+  const box = form.querySelector('[data-msg="summary"]');
+  if (!box) return;
+  box.textContent = text || '';
+  box.hidden = !text;
+  box.dataset.tone = tone;
+}
+function renderAuthRecovery(mode) {
+  const app = document.getElementById('app');
+  stopLiveSync();
+  if (mode === 'help') {
+    app.innerHTML = `
+    <div class="auth-split">
+      ${authHeroHtml()}
+      <main class="auth-panel">
+        <div class="auth-card">
+          <h2>Need help signing in?</h2>
+          <p class="muted">Choose the case that fits you.</p>
+          <section aria-labelledby="rec-know" style="margin-top:14px">
+            <h3 id="rec-know" style="font-size:1rem;margin:0 0 6px">I know my email, but not my password</h3>
+            <p class="muted" style="margin:0 0 10px">We send a reset link to that address. The link works once and expires in 30 minutes.</p>
+            <form data-form="recover-request" novalidate>
+              <div class="field">
+                <label for="rec-email">Work email</label>
+                <input class="input" id="rec-email" name="email" type="email" required maxlength="254" autocomplete="username" placeholder="you@yourcompany.in" aria-describedby="rec-email-msg">
+                <div class="field-msg" id="rec-email-msg" data-msg="email"></div>
+              </div>
+              <div class="form-summary" data-msg="summary" role="alert" hidden></div>
+              <button class="btn primary block" type="submit">Send reset link</button>
+            </form>
+          </section>
+          <section aria-labelledby="rec-forgot" style="margin-top:20px">
+            <h3 id="rec-forgot" style="font-size:1rem;margin:0 0 6px">I forgot the email I use</h3>
+            <p class="muted" style="margin:0">Ask the owner or an admin of your workspace. They can see your sign-in email in the team list. For your protection, we cannot look up accounts by name or phone number.</p>
+          </section>
+          <p style="margin:18px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="login">← Back to sign in</button></p>
+        </div>
+      </main>
+    </div>`;
+    return;
+  }
+  // mode === 'reset': the link from the email carries the token in the hash.
+  const m = /[#&?]t=([^&]+)/.exec(location.hash || '');
+  const token = m ? decodeURIComponent(m[1]) : '';
+  RE.state.resetToken = token;
+  app.innerHTML = `
+  <div class="auth-split">
+    ${authHeroHtml()}
+    <main class="auth-panel">
+      <div class="auth-card">
+        <h2>Choose a new password</h2>
+        ${token ? '' : '<p class="muted">This page needs a reset link from your email. Request one, and open the newest link.</p>'}
+        <form data-form="recover-confirm" novalidate ${token ? '' : 'hidden'}>
+          <div class="field">
+            <label for="rec-pw">New password</label>
+            <div class="pw-wrap">
+              <input class="input" id="rec-pw" name="password" type="password" required minlength="15" autocomplete="new-password" aria-describedby="rec-pw-hint rec-pw-msg">
+              <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
+            </div>
+            <div class="hint" id="rec-pw-hint">At least 15 characters. A sentence you can remember works well. Passwords are case-sensitive.</div>
+            <div class="field-msg" id="rec-pw-msg" data-msg="password"></div>
+          </div>
+          <div class="field">
+            <label for="rec-code">Two-factor code <span class="muted">(only if you use two-factor sign-in)</span></label>
+            <input class="input" id="rec-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" placeholder="123456 or a recovery code" aria-describedby="rec-code-msg">
+            <div class="field-msg" id="rec-code-msg" data-msg="code"></div>
+          </div>
+          <div class="form-summary" data-msg="summary" role="alert" hidden></div>
+          <button class="btn primary block" type="submit">Save new password</button>
+        </form>
+        <p style="margin:16px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="help">Request a new reset link</button></p>
+      </div>
+    </main>
+  </div>`;
+  if (token) app.querySelector('#rec-pw')?.focus();
+}
+async function authRecoverSubmit(form, kind) {
+  const btn = form.querySelector('button[type=submit]');
+  const origHtml = btn ? btn.innerHTML : '';
+  ['email', 'password', 'code'].forEach((f) => recoverMsg(form, f, ''));
+  recoverSummary(form, '');
+  const fd = new FormData(form);
+  let body;
+  if (kind === 'recover-request') {
+    const email = String(fd.get('email') || '').trim();
+    if (!email) { recoverMsg(form, 'email', 'Type the email you use to sign in, for example you@yourcompany.in.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { recoverMsg(form, 'email', 'This email looks incomplete. Check for the @ sign and a dot after the domain, for example you@yourcompany.in.'); return; }
+    body = { email };
+  } else {
+    const pw = String(fd.get('password') || '');
+    const typed = String(fd.get('code') || '').trim();
+    if (pw.length < 15) { recoverMsg(form, 'password', `Use at least 15 characters. You have ${pw.length} so far.`); return; }
+    body = { token: RE.state.resetToken || '', password: pw };
+    if (/^\d{6}$/.test(typed)) body.code = typed; else if (typed) body.recovery_code = typed;
+  }
+  if (btn) { btn.disabled = true; btn.innerHTML = `${icon('loader', 'spin')}<span>${kind === 'recover-request' ? 'Sending…' : 'Saving…'}</span>`; }
+  try {
+    const path = kind === 'recover-request' ? '/api/v1/auth/recover/request' : '/api/v1/auth/recover/confirm';
+    const res = await api(path, { method: 'POST', body, silent: true });
+    if (kind === 'recover-request') {
+      recoverSummary(form, res.message, res.delivery === 'sent' ? 'ok' : 'warn');
+      if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+      return;
+    }
+    // Password saved: leave the reset link behind and go to sign-in with a note.
+    RE.state.flashSignin = res.message || 'Password changed. Sign in with your new password.';
+    RE.state.resetToken = '';
+    location.hash = '#/';
+    renderAuth('login');
+    toast(RE.state.flashSignin, 'ok');
+  } catch (err) {
+    const code = err && err.code;
+    const status = err && err.status;
+    if (!status) {
+      recoverSummary(form, 'You appear to be offline, or the connection dropped. Check your internet connection, then press the button again. Nothing was saved.');
+    } else if (code === 'RECOVER_EMAIL_INVALID') {
+      recoverMsg(form, 'email', err.message);
+    } else if (code === 'RESET_PASSWORD_SHORT') {
+      recoverMsg(form, 'password', err.message);
+    } else if (code === 'RESET_CODE_REQUIRED' || code === 'RESET_CODE_WRONG' || code === 'MFA_CODE_INVALID') {
+      recoverMsg(form, 'code', err.message);
+    } else if (code === 'RESET_LINK_USED' || code === 'RESET_LINK_EXPIRED') {
+      recoverSummary(form, err.message + ' Use "Request a new reset link" below.');
+    } else if (status === 429 || status === 423) {
+      recoverSummary(form, err.message || 'Too many attempts. Wait a few minutes, then try again.');
+    } else {
+      recoverSummary(form, err.message || 'We could not complete this. Try again, or request a new reset link.');
+    }
+    if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+  }
 }
 
 function renderAuthMfa() {
@@ -1412,6 +1556,7 @@ async function route(opts = {}) {
   if (RE.state.route !== name) closeDrawer();
   RE.state.route = name;
   RE.state.params = { id: rest[0] };
+  if (!RE.state.me && (location.hash || '').startsWith('#/reset')) return renderAuthRecovery('reset');
   if (!RE.state.me) return renderAuth();
 
   const viewFn = RE.views[name] || (async () => ({ title: 'Page not found', crumb: '', html: '<div class="card card-pad"><h2>Page not found</h2><p class="muted" style="margin:8px 0 14px">This link does not go anywhere any more.</p><a class="btn primary" href="#/dashboard" data-nav>Go to Today</a></div>' }));
@@ -1604,6 +1749,7 @@ document.addEventListener('submit', async (e) => {
   if (!form) return;
   e.preventDefault();
   const kind = form.dataset.form;
+  if (kind === 'recover-request' || kind === 'recover-confirm') return authRecoverSubmit(form, kind);
   const fd = new FormData(form);
   const payload = Object.fromEntries(fd.entries());
 
