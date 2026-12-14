@@ -86,11 +86,14 @@ def main() -> int:
             with urllib.request.urlopen(f"{base}/f/nanded-plots", timeout=5) as r:
                 html = r.read().decode("utf-8")
             ftok = re.search(r'name="_ftok"\s+value="([^"]+)"', html).group(1)
+            # Post to the form's own action: the anti-bot token is bound to the funnel's
+            # workspace-scoped path (`<ws>/<slug>`), so a hard-coded legacy path is refused.
+            action = re.search(r'<form[^>]*\baction="([^"]+)"', html).group(1).replace("&amp;", "&")
             form_data = urllib.parse.urlencode({
                 "_ftok": ftok, "name": "2G Buyer", "phone": "+919822334455", "consent": "1",
             }).encode("utf-8")
             req = urllib.request.Request(
-                f"{base}/api/v1/public/funnel/nanded-plots/submit",
+                f"{base}{action}",
                 data=form_data,
                 headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html"},
                 method="POST",

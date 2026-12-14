@@ -58,6 +58,15 @@ DEFAULT_BASE = os.environ.get("RE_BASE", "http://127.0.0.1:8000")
 SEV_WEIGHT = {"critical": 10, "high": 6, "medium": 3, "low": 1}
 
 
+class StepUpRequired(Exception):
+    """Raised when a probe needs a fresh owner confirmation (step-up) it cannot supply.
+
+    The app is right to refuse: a dangerous switch needs a human's current proof. The
+    check is marked skipped with the reason, and the behaviour is covered in-process by
+    tests/test_api.py::test_kill_switch_halts_agents.
+    """
+
+
 class RateLimited(Exception):
     """Raised when a probe is throttled by the target's own rate limiter.
 
@@ -117,19 +126,21 @@ class Client:
         try:
             with self.opener.open(req, timeout=self.timeout) as res:
                 raw = res.read(2_000_000)
+                set_cookies = res.headers.get_all("Set-Cookie") or []
                 resp = Resp(res.status, {k.lower(): v for k, v in res.getheaders()}, raw.decode("utf-8", "replace"), int((time.perf_counter() - t0) * 1000))
         except urllib.error.HTTPError as e:
             raw = e.read(2_000_000)
+            set_cookies = e.headers.get_all("Set-Cookie") or []
             resp = Resp(e.code, {k.lower(): v for k, v in e.headers.items()}, raw.decode("utf-8", "replace"), int((time.perf_counter() - t0) * 1000))
         except Exception as e:  # connection refused, timeout, TLS
             resp = Resp(0, {}, str(e), int((time.perf_counter() - t0) * 1000))
-        # capture Set-Cookie
-        sc = resp.headers.get("set-cookie")
-        if sc:
-            for part in sc.split(","):
-                if "=" in part:
-                    k, v = part.split(";")[0].strip().split("=", 1)
-                    self.cookies[k] = v
+        # capture Set-Cookie. Login sends two cookies (session and refresh) as two header
+        # lines; a dict keeps only one, so read every line (the session cookie was lost).
+        for line in (set_cookies if "set_cookies" in locals() else []):
+            pair = line.split(";")[0].strip()
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                self.cookies[k] = v
         return resp
 
     def get(self, path, **kw):
@@ -265,6 +276,10 @@ class Agent:
             return self.add(Check(cid, name, category, owasp, severity, passed=False, skipped=True,
                                   observed=f"throttled by target rate limiter: {e}",
                                   expected="re-run after the rate-limit window resets"))
+        except StepUpRequired as e:
+            return self.add(Check(cid, name, category, owasp, severity, passed=False, skipped=True,
+                                  observed=f"needs a fresh owner confirmation (step-up): {e}",
+                                  expected="covered in-process by tests/test_api.py::test_kill_switch_halts_agents"))
         except Exception as e:
             ok, expected, observed = False, "no exception", f"probe error: {type(e).__name__}: {e}"
         c = Check(cid, name, category, owasp, severity, passed=bool(ok), evidence="", expected=expected, observed=observed,
@@ -734,7 +749,10 @@ class Agent:
             c = Client(self.base)
             if not c.login("owner@realtorestates.app", "Demo@12345!"):
                 return False, "login", "n/a"
-            c.post("/api/v1/tenant/kill-switch", {"engage": True})
+            eng = c.post("/api/v1/tenant/kill-switch", {"engage": True})
+            if eng.status == 423:
+                # STEP_UP_REQUIRED: the switch was refused, which is the correct behaviour.
+                raise StepUpRequired("POST /api/v1/tenant/kill-switch returned 423 STEP_UP_REQUIRED")
             agents = c.get("/api/v1/agents").json().get("agents", [])
             target = agents[0]["id"]
             r = c.post(f"/api/v1/agents/{target}/run", {"input": "summarise today"})

@@ -149,6 +149,7 @@ Latest audit and fix log (2026-12-04): `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.m
 How to use the CRM, step by step (v1.41.3, plain language): `docs/55-HOW-TO-USE-THE-CRM.md`.
 
 Marketing honesty, site pages and connection contracts (2026-12-14): `docs/56-MARKETING-HONESTY-SITE-PAGES-AND-CONNECTION-CONTRACTS.md`.
+Security review, verification and harness fixes (2026-12-14): `docs/57-SECURITY-REVIEW-AND-HARNESS-FIXES-2026-12-14.md`.
 Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 
 ---
@@ -174,7 +175,7 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |
-| Documents | `docs/*.md` | **56** |
+| Documents | `docs/*.md` | **57** |
 | App modules | `app/*.py` | **49** |
 | JS modules | `web/js/*.js` | **10** |
 
