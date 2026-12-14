@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import totp  # noqa: E402
 from conftest import Session, clear_factor, step_up_headers  # noqa: E402
 
+MEMBER_PW = "Member@Secure1234"  # new accounts need 15+ characters (user decision 2026-11-17)
+
 OWNER = "owner@realtorestates.app"
 PASSWORD = "Demo@12345!"
 
@@ -448,17 +450,17 @@ def test_only_an_owner_may_reset_someone_elses_factor(owner):
     stamp = int(time.time())
     email = f"mfa-admin-{stamp}@example.invalid"
     created = owner.call("POST", "/api/v1/tenant/users",
-                         {"email": email, "role": "manager", "password": "Demo@12345!"})
+                         {"email": email, "role": "manager", "password": MEMBER_PW})
     assert created[0] == 200, created
     admin = Session()
-    admin.login(email)
+    admin.login(email, MEMBER_PW)
     assert admin.call("GET", "/api/v1/tenant/users")[0] == 200, "an admin runs the directory"
     target = admin.call("GET", "/api/v1/auth/me")[1]["user"]["id"]
     # With a confirmation in hand an admin still fails — on the *role*, which is the
     # point of this test. Without one they would fail on the 423 first, and a test
     # that asserts the wrong refusal proves nothing about the one it names.
     status, body, _ = admin.call("PATCH", f"/api/v1/tenant/users/{target}", {"mfa_reset": True},
-                                 headers=step_up_headers(admin, "mfa_reset", target))
+                                 headers=step_up_headers(admin, "mfa_reset", target, password=MEMBER_PW))
     assert status == 403 and "owner" in body["error"]["message"].lower()
     # 1.42.4: a Manager has the Admin rights, so it runs the directory too, but the reset is still the Owner's
     manager = Session()
@@ -479,7 +481,7 @@ def test_a_workspace_can_demand_a_factor_before_dangerous_actions(owner, viewer)
         assert me["user"]["mfa"]["pending"] is True
         status, body, _ = owner.call("POST", "/api/v1/tenant/users",
                                      {"email": f"mfa-gate-{int(time.time())}@example.invalid",
-                                      "role": "agent", "password": "Demo@12345!"})
+                                      "role": "agent", "password": MEMBER_PW})
         assert status == 403 and body["error"]["code"] == "MFA_REQUIRED"
         # the day's work is not blocked: reads and ordinary writes still work
         assert owner.call("GET", "/api/v1/contacts?limit=1")[0] == 200
@@ -489,7 +491,7 @@ def test_a_workspace_can_demand_a_factor_before_dangerous_actions(owner, viewer)
     assert owner.call("GET", "/api/v1/auth/me")[1]["user"]["mfa"]["required"] is False
     assert owner.call("POST", "/api/v1/tenant/users",
                       {"email": f"mfa-gate-{int(time.time())}b@example.invalid",
-                       "role": "agent", "password": "Demo@12345!"})[0] == 200
+                       "role": "agent", "password": MEMBER_PW})[0] == 200
 
 
 def test_enrolment_is_per_account_not_per_workspace(enrolled, viewer):

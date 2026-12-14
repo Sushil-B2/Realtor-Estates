@@ -24,7 +24,7 @@ from . import platform_admin as pa
 from . import security as sec
 from .store import nid, now
 
-MIN_PASSWORD = 10
+MIN_PASSWORD = sec.NEW_PASSWORD_MIN
 
 
 class SetupRefused(Exception):
@@ -62,7 +62,7 @@ def setup(store: Any, body: dict, configured_code: str) -> dict[str, Any]:
     if not sec.valid_email(email):
         raise SetupRefused(400, "VALIDATION_FAILED", "Enter a valid work email.")
     if len(password) < MIN_PASSWORD:
-        raise SetupRefused(422, "WEAK_PASSWORD", "Password must be at least 10 characters.")
+        raise SetupRefused(422, "WEAK_PASSWORD", f"Password must be at least {MIN_PASSWORD} characters.")
     if any(u.get("email") == email for u in store.db["users"]):
         raise SetupRefused(409, "DUPLICATE_ACCOUNT", "That email already has an account.")
 

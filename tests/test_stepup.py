@@ -30,6 +30,8 @@ from app import security as sec  # noqa: E402
 from app import totp  # noqa: E402
 from conftest import Session, clear_factor, step_up_headers  # noqa: E402
 
+MEMBER_PW = "Member@Secure1234"  # new accounts need 15+ characters (user decision 2026-11-17)
+
 OWNER = "owner@realtorestates.app"
 PASSWORD = "Demo@12345!"
 
@@ -176,12 +178,12 @@ def test_a_confirmation_for_one_user_does_not_delete_another(owner):
     """Target binding: the difference between "delete Rahul" and "delete anyone"."""
     status, made, _ = owner.call("POST", "/api/v1/tenant/users",
                                  {"name": "Target A", "email": f"target-a-{int(time.time())}@example.in",
-                                  "role": "agent", "password": "Demo@12345!"})
+                                  "role": "agent", "password": MEMBER_PW})
     assert status == 200, made
     victim = made["user"]["id"]
     status, made2, _ = owner.call("POST", "/api/v1/tenant/users",
                                   {"name": "Target B", "email": f"target-b-{int(time.time())}@example.in",
-                                   "role": "agent", "password": "Demo@12345!"})
+                                   "role": "agent", "password": MEMBER_PW})
     assert status == 200, made2
     bystander = made2["user"]["id"]
 
@@ -353,7 +355,7 @@ def test_every_route_the_plan_names_is_actually_gated(owner):
     """
     status, made, _ = owner.call("POST", "/api/v1/tenant/users",
                                  {"name": "Gate Probe", "email": f"gate-probe-{int(time.time())}@example.in",
-                                  "role": "agent", "password": "Demo@12345!"})
+                                  "role": "agent", "password": MEMBER_PW})
     assert status == 200, made
     uid = made["user"]["id"]
     cases = [
@@ -378,12 +380,12 @@ def test_role_change_ends_target_sessions_before_returning(owner):
     email = f"role-revoke-{int(time.time())}@example.in"
     status, made, _ = owner.call("POST", "/api/v1/tenant/users",
                                  {"name": "Role target", "email": email,
-                                  "role": "agent", "password": PASSWORD})
+                                  "role": "agent", "password": MEMBER_PW})
     assert status == 200, made
     uid = made["user"]["id"]
 
     target_session = Session()
-    target_session.login(email, PASSWORD)
+    target_session.login(email, MEMBER_PW)
     assert target_session.call("GET", "/api/v1/auth/me")[0] == 200
 
     headers = step_up_headers(owner, "role_change", uid)
@@ -398,11 +400,11 @@ def test_deactivate_and_reactivate_require_step_up_and_end_old_sessions(owner):
     email = f"status-revoke-{int(time.time())}@example.in"
     status, made, _ = owner.call("POST", "/api/v1/tenant/users",
                                  {"name": "Status target", "email": email,
-                                  "role": "agent", "password": PASSWORD})
+                                  "role": "agent", "password": MEMBER_PW})
     assert status == 200, made
     uid = made["user"]["id"]
     target_session = Session()
-    target_session.login(email, PASSWORD)
+    target_session.login(email, MEMBER_PW)
 
     headers = step_up_headers(owner, "user_delete", uid)
     status, body, _ = owner.call("PATCH", f"/api/v1/tenant/users/{uid}",
@@ -418,7 +420,7 @@ def test_deactivate_and_reactivate_require_step_up_and_end_old_sessions(owner):
         "reactivating an account must not resurrect its old session"
 
     fresh = Session()
-    fresh.login(email, PASSWORD)
+    fresh.login(email, MEMBER_PW)
     assert fresh.call("GET", "/api/v1/auth/me")[0] == 200
 
 
@@ -430,7 +432,7 @@ def test_a_rename_is_still_ordinary_work(owner):
     """
     status, made, _ = owner.call("POST", "/api/v1/tenant/users",
                                  {"name": "Rename Me", "email": f"rename-{int(time.time())}@example.in",
-                                  "role": "agent", "password": "Demo@12345!"})
+                                  "role": "agent", "password": MEMBER_PW})
     assert status == 200, made
     uid = made["user"]["id"]
     status, body, _ = owner.call("PATCH", f"/api/v1/tenant/users/{uid}", {"name": "Renamed"})

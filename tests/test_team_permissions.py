@@ -104,7 +104,7 @@ def test_departments_are_a_fixed_list():
 
 # ============================================================ Part B: live server
 
-PW = "Team@Pass12345"
+PW = "Team@Pass123456"
 
 
 @pytest.fixture()

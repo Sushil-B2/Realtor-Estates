@@ -1217,7 +1217,7 @@ function renderAuth(mode = 'login') {
               <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
-            ${login ? '' : '<div class="hint" id="pw-hint">At least 10 characters. Passwords are case-sensitive.</div>'}
+            ${login ? '' : '<div class="hint" id="pw-hint">At least 15 characters. Passwords are case-sensitive.</div>'}
             <div class="field-msg" id="pw-msg"></div>
             <div class="field-msg field-warn" id="pw-caps" hidden>Caps Lock is on. Passwords are case-sensitive.</div>
           </div>
@@ -1876,7 +1876,7 @@ function authValidate(kind, payload, form) {
     if (!String(payload.org_name || '').trim()) { authSetFieldMsg(form, 'org_name', 'Type your business name. Buyers will see it on your documents.'); ok = false; }
     if (!String(payload.name || '').trim()) { authSetFieldMsg(form, 'name', 'Type your name, so your team knows who owns this account.'); ok = false; }
     const pw = String(payload.password || '');
-    if (pw.length < 10) { authSetFieldMsg(form, 'password', `Use at least 10 characters. You have ${pw.length} so far.`); ok = false; }
+    if (pw.length < 15) { authSetFieldMsg(form, 'password', `Use at least 15 characters. You have ${pw.length} so far.`); ok = false; }
   } else if (!payload.password) {
     authSetFieldMsg(form, 'password', 'Type your password. Passwords are case-sensitive.'); ok = false;
   }
@@ -1902,7 +1902,7 @@ function authErrorToUi(form, kind, err) {
     authSetFieldMsg(form, 'email', 'An account with this email already exists. Sign in instead, or use a different work email.');
     authSummary(form, 'This email is already registered. Switch to Sign in to continue, or use another email.');
   } else if (code === 'WEAK_PASSWORD' || status === 422) {
-    authSetFieldMsg(form, 'password', 'Use at least 10 characters. Longer phrases are safer, for example two or three words.');
+    authSetFieldMsg(form, 'password', 'Use at least 15 characters. Longer phrases are safer, for example two or three words.');
     authSummary(form, 'The password is too short. Fix the highlighted field, then try again.');
   } else if (code === 'VALIDATION_FAILED' || status === 400) {
     if (/email/i.test(msg)) authSetFieldMsg(form, 'email', msg + ' Check the spelling, for example you@yourcompany.in.');

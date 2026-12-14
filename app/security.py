@@ -237,6 +237,12 @@ def sign(secret_name: str, payload: bytes) -> str:
 # --------------------------------------------------------------------------
 # 3. Passwords
 # --------------------------------------------------------------------------
+# NIST SP 800-63B-4: 15 characters for a password used alone. Applies to new
+# accounts at every user-facing entry point. Demo seed accounts keep their
+# existing passwords (the demo login stays until final completion).
+NEW_PASSWORD_MIN = 15
+
+
 def hash_password(password: str) -> str:
     if len(password) < 10:
         raise ValueError("PASSWORD_TOO_SHORT")

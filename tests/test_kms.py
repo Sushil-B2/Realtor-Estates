@@ -46,6 +46,8 @@ from app import kms  # noqa: E402
 from app import security as sec  # noqa: E402
 import fake_kms  # noqa: E402
 
+MEMBER_PW = "Member@Secure1234"  # new accounts need 15+ characters (user decision 2026-11-17)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MASTER = bytes.fromhex("a" * 64)
 
@@ -627,10 +629,10 @@ def test_rewrap_is_owner_only_not_manager(envelope_server):
     owner.login("owner@realtorestates.app")
     status, body = owner.call("POST", "/api/v1/tenant/users",
                               {"email": "mgr-rewrap@realtorestates.app", "role": "manager",
-                               "name": "Test Manager", "password": "Manager@12345!"})
+                               "name": "Test Manager", "password": MEMBER_PW})
     assert status == 200, body
     admin = Client(envelope_server)
-    admin.login("mgr-rewrap@realtorestates.app", "Manager@12345!")
+    admin.login("mgr-rewrap@realtorestates.app", MEMBER_PW)
     status, body = admin.call("POST", "/api/v1/security/envelope/rewrap", {"confirm": "rewrap"})
     assert status == 403, body
     assert "Only an owner" in body["error"]["message"]

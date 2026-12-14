@@ -147,8 +147,8 @@ def provision_subaccount(
     admin_password = str(body.get("admin_password") or "").strip()
     if len(name) < 2 or "@" not in admin_email:
         raise AgencyGrowthError(400, "INVALID_SUBACCOUNT", "Sub-account name and valid admin_email are required.")
-    if len(admin_password) < 10:
-        raise AgencyGrowthError(400, "WEAK_PASSWORD", "Sub-account admin_password must be at least 10 characters.")
+    if len(admin_password) < sec.NEW_PASSWORD_MIN:
+        raise AgencyGrowthError(400, "WEAK_PASSWORD", f"Sub-account admin_password must be at least {sec.NEW_PASSWORD_MIN} characters.")
     if any(u.get("email", "").lower() == admin_email for u in store.db["users"]):
         raise AgencyGrowthError(409, "EMAIL_EXISTS", "admin_email is already registered.")
 

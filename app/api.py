@@ -398,8 +398,8 @@ def auth_signup(ctx: Ctx) -> dict:
     password = str(ctx.body.get("password", ""))
     if not sec.valid_email(email):
         raise ApiError(400, "VALIDATION_FAILED", "Enter a valid work email.")
-    if len(password) < 10:
-        raise ApiError(422, "WEAK_PASSWORD", "Password must be at least 10 characters.")
+    if len(password) < sec.NEW_PASSWORD_MIN:
+        raise ApiError(422, "WEAK_PASSWORD", f"Password must be at least {sec.NEW_PASSWORD_MIN} characters.")
     if any(u["email"] == email for u in ctx.store.db["users"]):
         raise ApiError(409, "DUPLICATE_ACCOUNT", "That email already has an account.")
 
@@ -1567,7 +1567,9 @@ def tenant_invite(ctx: Ctx) -> dict:
         raise ApiError(400, "VALIDATION_FAILED", "Invalid email.")
     if any(u["email"] == email for u in ctx.store.db["users"]):
         raise ApiError(409, "DUPLICATE_ACCOUNT", "User already exists.")
-    temp = ctx.body_str("password", 100) or "Welcome@2027!"
+    temp = ctx.body_str("password", 100) or ("Cp-" + sec.secrets.token_urlsafe(9))
+    if len(temp) < sec.NEW_PASSWORD_MIN:
+        raise ApiError(422, "WEAK_PASSWORD", f"Temporary password must be at least {sec.NEW_PASSWORD_MIN} characters.")
     u = ctx.store.insert(
         "users",
         ctx.tid,
