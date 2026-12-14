@@ -67,6 +67,8 @@ def test_scenario_1_rural_2g_marathi_buyer_and_bool_consent_sdk_parity(battle_en
             html = resp.read().decode("utf-8")
         m = re.search(r'name="_ftok"\s+value="([^"]+)"', html)
         assert m, "Signed _ftok missing from SSR funnel"
+        # Post to the form's own action (workspace-scoped since 2026-12-14).
+        action = re.search(r'<form[^>]*action="([^"]+)"', html).group(1)
         ftok = m.group(1)
 
         # Spambot with forged _ftok -> 400/403
@@ -77,7 +79,7 @@ def test_scenario_1_rural_2g_marathi_buyer_and_bool_consent_sdk_parity(battle_en
             "consent": "1",
         }).encode("utf-8")
         req_bad = urllib.request.Request(
-            f"{base}/api/v1/public/funnel/nanded-plots/submit",
+            f"{base}{action}",
             data=bad_form,
             headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html"},
             method="POST",
@@ -97,7 +99,7 @@ def test_scenario_1_rural_2g_marathi_buyer_and_bool_consent_sdk_parity(battle_en
             "company_website": "",
         }).encode("utf-8")
         req_ok = urllib.request.Request(
-            f"{base}/api/v1/public/funnel/nanded-plots/submit",
+            f"{base}{action}",
             data=good_form,
             headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html"},
             method="POST",

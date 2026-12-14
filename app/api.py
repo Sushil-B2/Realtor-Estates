@@ -438,6 +438,15 @@ def auth_signup(ctx: Ctx) -> dict:
 
     tid = nid("tnt")
     slug = re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")[:40] or "tenant"
+    # Workspace slugs are part of public funnel URLs (/f/<workspace>/<funnel>), so a
+    # new workspace gets a numeric suffix when its name is taken. Existing workspaces
+    # are not renamed.
+    taken_ws = {str(t.get("slug") or "") for t in _rows(ctx.store, "tenants")}
+    base_ws, n_ws = slug, 2
+    while slug in taken_ws:
+        suffix = f"-{n_ws}"
+        slug = base_ws[: 40 - len(suffix)].rstrip("-") + suffix
+        n_ws += 1
     ctx.store.insert(
         "tenants",
         tid,
@@ -6151,8 +6160,8 @@ def funnels_create(ctx: Ctx) -> dict:
     slug = ctx.body_str("slug", 60, required=True)
     if not sec.valid_slug(slug):
         raise ApiError(400, "VALIDATION_FAILED", "Slug must be lowercase letters, digits and hyphens.")
-    if any(f.get("slug") == slug for f in ctx.store.db["funnels"]):
-        raise ApiError(409, "DUPLICATE_SLUG", "Slug already in use.")
+    if any(f.get("slug") == slug and f.get("tenant_id") == ctx.tid for f in _rows(ctx.store, "funnels")):
+        raise ApiError(409, "DUPLICATE_SLUG", "Slug already in use in this workspace.")
     prop_id = ctx.body_str("property_id", 60)
     if prop_id and not ctx.store.get("properties", ctx.tid, prop_id):
         raise ApiError(404, "PROPERTY_NOT_FOUND", "Property not found in this workspace.")
@@ -9410,8 +9419,18 @@ def demo_purge(ctx: Ctx) -> dict:
 # ==========================================================================
 @route("POST", r"/api/v1/public/funnel/(?P<slug>[\w\-]+)/submit", public=True, bucket="public")
 def public_funnel_submit(ctx: Ctx) -> dict:
-    slug = ctx.params["slug"]
-    funnel = ctx.store.public_funnel_by_slug(slug, published_only=True)
+    return _public_funnel_submit(ctx, None, ctx.params["slug"])
+
+
+@route("POST", r"/api/v1/public/funnel/(?P<ws>[\w\-]+)/(?P<slug>[\w\-]+)/submit", public=True, bucket="public")
+def public_funnel_submit_scoped(ctx: Ctx) -> dict:
+    return _public_funnel_submit(ctx, ctx.params["ws"], ctx.params["slug"])
+
+
+def _public_funnel_submit(ctx: Ctx, ws_slug, slug) -> dict:
+    # Without a workspace slug the funnel must be unique across workspaces; otherwise
+    # the lead could land in the wrong workspace. Refuse rather than guess.
+    funnel = resolve_public_funnel(ctx.store, slug, ws_slug=ws_slug, published_only=True)
     if not funnel:
         raise ApiError(404, "NOT_FOUND", "Funnel not found.")
     if ctx.body.get("company_website"):  # honeypot
@@ -9420,7 +9439,7 @@ def public_funnel_submit(ctx: Ctx) -> dict:
     ftok = str(ctx.body.get("_ftok") or "").strip()
     strict_tok = cfg.get("RE_STRICT_FUNNEL_TOKEN", "").strip().lower() in ("1", "true", "yes")
     if ftok or ctx.body.get("_form_urlencoded") or strict_tok:
-        ok_tok, reason_tok = sec.verify_funnel_token(slug, ftok)
+        ok_tok, reason_tok = sec.verify_funnel_token(f"{ws_slug}/{slug}" if ws_slug else slug, ftok)
         if not ok_tok:
             raise ApiError(403, "INVALID_FORM_TOKEN", f"Public form anti-bot token rejected ({reason_tok}).")
     name = ctx.body_str("name", 80, required=True)
@@ -10809,14 +10828,104 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
         return 500, {"error": {"code": "INTERNAL", "message": "Something went wrong. Reference logged.", "trace_id": nid("trc")}}, {}
 
 
-def public_funnel_page(store: Store, slug: str) -> tuple[int, str]:
-    """Server-rendered, escaped, no-JS-required funnel page (works on 2G)."""
-    funnel = store.public_funnel_by_slug(slug)
+NEUTRAL_404 = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page not found</title></head>'
+               '<body><h1>Page not found</h1><p>This link is not valid. Check the address, or ask the business for a current link.</p>'
+               '</body></html>')
+
+
+def _rows(store, name: str) -> list:
+    if store.stateless_reads and store.backend:
+        return store.backend.load_collection_admin(name)
+    return store.db.get(name, [])
+
+
+def esc_path(path: str) -> str:
+    """HTML-escape each segment of a URL path and keep the slashes literal."""
+    return "/".join(sec.esc(part) for part in str(path).split("/"))
+
+
+def _workspace_slug_unique(store, ws_slug: str) -> bool:
+    return bool(ws_slug) and sum(1 for t in _rows(store, "tenants") if t.get("slug") == ws_slug) == 1
+
+
+def _ws_scope(store, tenant: dict) -> str:
+    ws = str((tenant or {}).get("slug") or "")
+    return ws if _workspace_slug_unique(store, ws) else ""
+
+
+def public_funnel_path(store, tenant: dict, slug: str) -> str:
+    """Canonical public path for a funnel: /f/<workspace>/<funnel>."""
+    ws = _ws_scope(store, tenant)
+    return f"/f/{ws}/{slug}" if ws else f"/f/{slug}"
+
+
+def resolve_public_funnel(store, slug: str, *, ws_slug: str | None = None, published_only: bool = False) -> dict | None:
+    """Find one funnel without guessing.
+
+    With ws_slug: the funnel must belong to that workspace (its slug must be unique).
+    Without ws_slug (old /f/<funnel> links): only when exactly one funnel has the slug.
+    """
+    if not slug:
+        return None
+    if ws_slug:
+        tenants = [t for t in _rows(store, "tenants") if t.get("slug") == ws_slug]
+        if len(tenants) != 1:
+            return None
+        tid = tenants[0]["id"]
+        matches = [f for f in _rows(store, "funnels") if f.get("slug") == slug and f.get("tenant_id") == tid]
+    else:
+        matches = [f for f in _rows(store, "funnels") if f.get("slug") == slug]
+    if published_only:
+        matches = [f for f in matches if f.get("published")]
+    return dict(matches[0]) if len(matches) == 1 else None
+
+
+def public_funnel_legacy_target(store, slug: str) -> str | None:
+    """For an old /f/<funnel> link: the canonical path, when the slug is unique and published."""
+    matches = [f for f in _rows(store, "funnels") if f.get("slug") == slug and f.get("published")]
+    if len(matches) != 1:
+        return None
+    tenant = next((t for t in _rows(store, "tenants") if t.get("id") == matches[0].get("tenant_id")), None)
+    if not tenant or not _ws_scope(store, tenant):
+        return None
+    return public_funnel_path(store, tenant, slug)
+
+
+def public_funnel_page(store: Store, slug: str, ws_slug: str | None = None) -> tuple[int, str]:
+    """Server-rendered, escaped, no-JS-required funnel page (works on 2G).
+
+    `ws_slug` comes from /f/<workspace>/<funnel>. Without it, the funnel must be unique.
+    """
+    funnel = resolve_public_funnel(store, slug, ws_slug=ws_slug)
     if not funnel:
-        return 404, "<h1>Not found</h1>"
+        return 404, NEUTRAL_404
     if not funnel.get("published"):
         return 404, "<h1>This page is not published.</h1>"
-    tenant = next((t for t in store.db["tenants"] if t["id"] == funnel["tenant_id"]), {})
+    tenant = next((t for t in _rows(store, "tenants") if t["id"] == funnel["tenant_id"]), {})
+    ws_scope = _ws_scope(store, tenant)
+    funnel_path = f"/f/{ws_scope}/{slug}" if ws_scope else f"/f/{slug}"
+    submit_path = f"/api/v1/public/funnel/{ws_scope}/{slug}/submit" if ws_scope else f"/api/v1/public/funnel/{slug}/submit"
+    tok_scope = f"{ws_scope}/{slug}" if ws_scope else slug
+    base_url = str(cfg.get("APP_PUBLIC_URL", "") or "").rstrip("/")
+    crumb_name = str(funnel.get("name") or funnel.get("headline") or "Funnel")
+    tenant_name_for_crumb = str(tenant.get("name") or "Workspace")
+    jsonld = {
+        "@context": "https://schema.org", "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+            {"@type": "ListItem", "position": 2, "name": tenant_name_for_crumb,
+             "item": f"{base_url}/site/{tenant.get('id', '')}"},
+            {"@type": "ListItem", "position": 3, "name": crumb_name, "item": f"{base_url}{funnel_path}"},
+        ],
+    }
+    # Keep "</" out of the inline script so the JSON cannot close the tag early.
+    jsonld_html = json.dumps(jsonld, ensure_ascii=False).replace("<", "\\u003c")
+    breadcrumb_html = (
+        '<nav aria-label="Breadcrumb" class="crumbs"><ol>'
+        '<li><a href="/">Home</a></li>'
+        f'<li><a href="/site/{sec.esc(tenant.get("id", ""))}">{sec.esc(tenant_name_for_crumb)}</a></li>'
+        f'<li aria-current="page">{sec.esc(crumb_name)}</li></ol></nav>'
+    )
     wl = tenant.get("white_label") or {}
     brand_display = str(wl.get("brand_name") or tenant.get("name") or "Realtor Estates")
     raw_hex = str(wl.get("primary_color") or "#0f6b52").strip()
@@ -10851,8 +10960,11 @@ def public_funnel_page(store: Store, slug: str) -> tuple[int, str]:
             pass
     return 200, f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{sec.esc(funnel['headline'])} — {sec.esc(brand_display)}</title>
+<title>{sec.esc(crumb_name)} · {sec.esc(brand_display)}</title>
 <meta name="description" content="{sec.esc(funnel.get('sub'))}">
+<link rel="canonical" href="{esc_path(base_url + funnel_path)}">
+<meta name="robots" content="index,follow">
+<script type="application/ld+json">{jsonld_html}</script>
 <style>
 :root{{--bg:#f7f8fa;--ink:#14181f;--muted:#5a6472;--brand:{brand_hex};--line:#dde1e7}}
 *{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}}
@@ -10870,9 +10982,12 @@ button{{width:100%;margin-top:16px;padding:14px;border:0;border-radius:10px;back
 small{{color:var(--muted);display:block;margin-top:10px;font-size:12px}}
 .trust{{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}}
 .trust span{{font-size:12px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 10px}}
+.crumbs ol{{list-style:none;display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:14px 0 0;font-size:13px;color:var(--muted)}}
+.crumbs li+li::before{{content:"/";margin-right:6px;color:var(--line)}}.crumbs a{{color:var(--muted)}}
 </style></head><body>
 <header><div class="brand">{sec.esc(brand_display)}</div><div class="pill">RERA registered</div></header>
 <main>
+{breadcrumb_html}
 <h1>{sec.esc(funnel['headline'])}</h1>
 <p class="lead">{sec.esc(funnel.get('sub'))}</p>
 <div class="trust">{trust_badges_html}</div>
@@ -10880,8 +10995,8 @@ small{{color:var(--muted);display:block;margin-top:10px;font-size:12px}}
 {cost_card_html}
 {blocks_html}
 {sec_rows}
-<form method="post" action="/api/v1/public/funnel/{sec.esc(slug)}/submit" id="f">
-<input type="hidden" name="_ftok" value="{sec.esc(sec.mint_funnel_token(slug))}">
+<form method="post" action="{esc_path(submit_path)}" id="f">
+<input type="hidden" name="_ftok" value="{sec.esc(sec.mint_funnel_token(tok_scope))}">
 <label for="name">Your name</label><input id="name" name="name" required maxlength="80" autocomplete="name">
 <label for="phone">WhatsApp number</label><input id="phone" name="phone" required maxlength="20" inputmode="tel" autocomplete="tel">
 <label for="city">City</label><input id="city" name="city" maxlength="60">

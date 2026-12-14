@@ -252,7 +252,8 @@ def test_storage_outage_answers_a_retryable_503_not_a_500(tmp_path, monkeypatch)
     status, payload, extra = call(store, "GET", "/api/v1/tenant")
     assert status == 503 and payload["error"]["code"] == "STORAGE_UNAVAILABLE" and extra.get("Retry-After") == "2"
     monkeypatch.setattr(store, "sync_routing", lambda: None)
-    monkeypatch.setattr(store, "public_funnel_by_slug", lambda *_a, **_k: down())
+    # Funnel lookup goes through api._rows (resolve_public_funnel) since the workspace-scoped URL change.
+    monkeypatch.setattr(api, "_rows", lambda *_a, **_k: down())
     status, payload, _ = call(store, "POST", "/api/v1/public/funnel/any-slug/submit",
                               {"name": "Synthetic", "phone": "+91 90000 00031", "consent": True})
     assert status == 503 and payload["error"]["code"] == "STORAGE_UNAVAILABLE"

@@ -54,7 +54,7 @@ def test_no_hard_coded_funnel_from_another_workspace(two):
 
 def test_book_a_visit_uses_own_first_funnel(two):
     html = server.render_public_site(two, _tenant(two, "tntAAAA1111"))
-    assert 'href="/f/alpha-funnel-1"' in html
+    assert 'href="/f/tntAAAA1111-slug/alpha-funnel-1"' in html
     assert "nanded-plots" not in html
 
 

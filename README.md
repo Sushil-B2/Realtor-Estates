@@ -6,7 +6,7 @@ lawful lead extraction, funnels + public website, social scheduling, paid campai
 forecasting, and a security operations console with an offensive verification agent.
 
 > **Status:** working vertical slice — real server, real crypto, real guardrails, seeded demo tenant.
-> Not a mock-up: 351 API routes, 723 test functions (960 collected cases), 53 external red-team checks, 37 live proof scripts,
+> Not a mock-up: 352 API routes, 723 test functions (960 collected cases), 53 external red-team checks, 37 live proof scripts,
 > an adversarial testing agent with a hard policy gate, and no mandatory third-party runtime dependency
 > (`psycopg` only when the store runs on Postgres — which the demo now does).
 
@@ -64,7 +64,7 @@ python3 scripts/check_secrets.py --history   # fail-closed secret hygiene (CI-fr
 realtor-estates/
 ├── app/                    Python 3.13 · stdlib only
 │   ├── server.py           HTTP edge: static, funnel SSR, SSE, headers, cookies
-│   ├── api.py              /api/v1 — 351 routes, RBAC, CSRF, tenant isolation, audit
+│   ├── api.py              /api/v1 — 352 routes, RBAC, CSRF, tenant isolation, audit
 │   ├── store.py            tenant-scoped JSON store + hash-chained audit + demo seed
 │   ├── config.py           secret loading (.env → env), HKDF key derivation, redaction, inventory
 │   ├── security.py         ChaCha20 field encryption, scrypt, tokens, guardrails, SSRF
@@ -165,10 +165,10 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 
 | What | Where | Count |
 |---|---|---|
-| API routes | `app/api.py` | **351** |
+| API routes | `app/api.py` | **352** |
 | Collections | `app/store.py` | **35** |
-| Test functions | `tests/` (80 files) | **938** |
-| Test cases collected | `pytest --collect-only` | **1019** |
+| Test functions | `tests/` (81 files) | **947** |
+| Test cases collected | `pytest --collect-only` | **1028** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |

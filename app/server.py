@@ -207,11 +207,11 @@ def render_public_site(store, tenant: dict) -> str:
             <p class="meta">RERA: {sec.esc(p.get('rera') or '—')} · {len(p.get('docs', []))} documents on file</p></article>"""
         for p in props
     )
-    fun = "".join(f'<a class="cta-link" href="/f/{sec.esc(f["slug"])}">{sec.esc(f["name"])} →</a>' for f in funnels)
+    fun = "".join(f'<a class="cta-link" href="{api.esc_path(api.public_funnel_path(store, tenant, f["slug"]))}">{sec.esc(f["name"])} →</a>' for f in funnels)
     body = "".join(f"<section><h2>{sec.esc(p['title'])}</h2><p>{sec.esc(p['body'])}</p></section>" for p in pages)
     # Book-a-visit goes to THIS workspace's first published funnel, or to projects if it has none.
     first_slug = funnels[0]["slug"] if funnels else None
-    book_href = f"/f/{sec.esc(first_slug)}" if first_slug else "#projects"
+    book_href = api.esc_path(api.public_funnel_path(store, tenant, first_slug)) if first_slug else "#projects"
     book_nav = f'<a href="{book_href}">Book a visit</a>'
     book_btn = f'<a class="btn" href="{book_href}">Book a free site visit</a>' if first_slug else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -381,6 +381,9 @@ class Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
+    def _redirect(self, status: int, location: str) -> None:
+        self._headers(status, "text/plain; charset=utf-8", 0, {"Location": location})
+
     def _text(self, status: int, text: str, extra: dict | None = None) -> None:
         body = text.encode("utf-8")
         self._headers(status, "text/plain; charset=utf-8", len(body), extra)
@@ -506,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
                     allow_form = (
                         ctype == "application/x-www-form-urlencoded"
                         and method == "POST"
-                        and bool(re.fullmatch(r"/api/v1/public/funnel/[\w\-]+/submit", path))
+                        and bool(re.fullmatch(r"/api/v1/public/funnel/[\w\-]+(?:/[\w\-]+)?/submit", path))
                     )
                     if ctype != "application/json" and not allow_form:
                         return self._json(415, {"error": {"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Content-Type must be application/json."}})
@@ -574,12 +577,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self._text(200, str(payload["_plain_text"]), extra)
                 return self._json(status, payload, extra)
 
-            # public funnel
+            # public funnel: canonical /f/<workspace>/<funnel>. An old /f/<funnel> link
+            # gets a 301 when the funnel slug is unique, and a neutral 404 otherwise.
             if path.startswith("/f/"):
-                slug = path[3:].strip("/")
-                status, html = api.public_funnel_page(STORE, slug)
+                parts = [p for p in path[3:].strip("/").split("/") if p]
+                if len(parts) == 1:
+                    target = api.public_funnel_legacy_target(STORE, parts[0])
+                    if target:
+                        return self._redirect(301, target)
+                    ws_slug, slug = None, parts[0]
+                elif len(parts) == 2:
+                    ws_slug, slug = parts
+                else:
+                    return self._html(404, api.NEUTRAL_404)
+                status, html = api.public_funnel_page(STORE, slug, ws_slug=ws_slug)
                 if status == 200:
-                    f = STORE.public_funnel_by_slug(slug)
+                    f = api.resolve_public_funnel(STORE, slug, ws_slug=ws_slug)
                     if f:
                         _record_funnel_view(STORE, f, self.client_ip())
                 return self._html(status, html)

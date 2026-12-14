@@ -268,6 +268,8 @@ def test_f04_f06_f09_http_edge_2g_funnel_form_and_frame_guard(monkeypatch):
         m = re.search(r'name="_ftok"\s+value="([^"]+)"', html)
         assert m, "SSR funnel form must include signed _ftok"
         ftok = m.group(1)
+        # The form posts to its own action: /f/<workspace>/<funnel> pages post to the scoped submit path.
+        action = re.search(r'<form[^>]*action="([^"]+)"', html).group(1)
 
         form_bytes = urllib.parse.urlencode({
             "_ftok": ftok,
@@ -277,7 +279,7 @@ def test_f04_f06_f09_http_edge_2g_funnel_form_and_frame_guard(monkeypatch):
             "consent": "1",
         }).encode("utf-8")
         req_ok = urllib.request.Request(
-            f"{base}/api/v1/public/funnel/nanded-plots/submit",
+            f"{base}{action}",
             data=form_bytes,
             headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html"},
             method="POST",
@@ -295,7 +297,7 @@ def test_f04_f06_f09_http_edge_2g_funnel_form_and_frame_guard(monkeypatch):
             "consent": "1",
         }).encode("utf-8")
         req_bad = urllib.request.Request(
-            f"{base}/api/v1/public/funnel/nanded-plots/submit",
+            f"{base}{action}",
             data=bad_bytes,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             method="POST",
