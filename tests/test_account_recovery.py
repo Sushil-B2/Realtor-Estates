@@ -67,7 +67,7 @@ def test_answer_is_the_same_for_known_and_unknown_addresses(tmp_path, sender):
     known = _request(store, "owner-b@example.invalid")
     unknown = _request(store, "nobody@example.invalid")
     assert known == unknown
-    assert [to for to, _s, _t in sender] == ["owner-b@example.invalid"]
+    assert [to for to, s, _t in sender if s == rec.EMAIL_SUBJECT] == ["owner-b@example.invalid"]
 
 
 def test_link_is_single_use(tmp_path, sender):

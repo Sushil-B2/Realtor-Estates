@@ -43,6 +43,43 @@ MSG = {
 
 EMAIL_SUBJECT = "Reset your Realtor Estates password"
 
+# Sign-up email verification: a 6-digit code the owner copies from the email.
+CODE_TTL_SECONDS = 15 * 60
+CODE_MAX_TRIES = 5
+CODE_RESEND_COOLDOWN = 30
+CODE_EMAIL_SUBJECT = "Your Realtor Estates verification code"
+
+MSG.update({
+    "verify_sent": ("We sent a 6-digit code to that email. It expires in 15 minutes. "
+                    "Check your spam folder if it does not arrive."),
+    "verify_failed": ("We could not send the code just now. Wait a minute, then press "
+                      "Send a new code."),
+    "verify_wrong": "That code is not right. Check the 6-digit code in the email. You have {left} tries left.",
+    "verify_expired": "This code has expired. Press Send a new code below.",
+    "verify_unknown": "That code is not right. Check the 6-digit code in the email, or press Send a new code.",
+    "verify_too_many": "Too many wrong codes. Press Send a new code below to get a fresh one.",
+    "verify_resend_ok": "If that email has a new account waiting, a new code is on its way.",
+    "login_unverified": ("Verify your email before you sign in. Enter the 6-digit code we sent you, "
+                         "or press Send a new code."),
+})
+
+
+def new_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def code_hash(code: str) -> str:
+    # Keyed, so a leaked row cannot be brute-forced offline without the server key.
+    return sec.blind_token("signup-code:" + code)
+
+
+def code_email_text(code: str) -> str:
+    return (
+        f"Your Realtor Estates verification code is {code}.\n\n"
+        "Enter it on the sign-up screen within 15 minutes. It works once.\n\n"
+        "If you did not sign up, ignore this email.\n"
+    )
+
 
 def new_token() -> str:
     return secrets.token_urlsafe(32)

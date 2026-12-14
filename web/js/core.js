@@ -1210,22 +1210,23 @@ function renderAuth(mode = 'login') {
         </div>
         <form data-form="${login ? 'login' : 'signup'}" autocomplete="on" novalidate>
           ${login ? '' : `<div class="field"><label for="org">Business name</label><input class="input" id="org" name="org_name" required maxlength="80" placeholder="Sunrise Land Developers" aria-describedby="org-msg"><div class="field-msg" id="org-msg"></div></div>
-          <div class="field"><label for="nm">Your name</label><input class="input" id="nm" name="name" required maxlength="80" autocomplete="name" placeholder="Aarav Deshmukh" aria-describedby="nm-msg"><div class="field-msg" id="nm-msg"></div></div>`}
+          `}
           <div class="field"><label for="email">Work email</label>
             <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in" aria-describedby="email-msg"><div class="field-msg" id="email-msg"></div></div>
           <div class="field"><label for="pw">Password</label>
             <div class="pw-wrap">
-              <input class="input" id="pw" name="password" type="password" required minlength="10" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
+              <input class="input" id="pw" name="password" type="password" required minlength="${login ? 10 : 15}" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
             ${login ? '' : '<div class="hint" id="pw-hint">At least 15 characters. Passwords are case-sensitive.</div>'}
             <div class="field-msg" id="pw-msg"></div>
             <div class="field-msg field-warn" id="pw-caps" hidden>Caps Lock is on. Passwords are case-sensitive.</div>
+            ${login ? '<div style="margin-top:4px"><button type="button" class="btn ghost" style="min-height:44px" data-act="auth-mode" data-mode="help">Forgot password?</button></div>' : ''}
           </div>
           <div class="form-summary" id="auth-summary" role="alert" hidden></div>
           <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
         </form>
-        ${login ? '<button type="button" class="btn block" style="margin-top:12px" data-act="auth-mode" data-mode="help">Need help signing in?</button>' : ''}
+        
         ${login ? `<div class="demo-creds">
           <div class="demo-title">Try the demo as</div>
           <div class="role-grid">
@@ -1248,6 +1249,107 @@ function renderAuth(mode = 'login') {
       </div>
     </main>
   </div>`;
+}
+
+/* ---------------- Sign-up email verification: a 6-digit code ---------------- */
+let verifyCooldownTimer = null;
+function renderVerify() {
+  const app = document.getElementById('app');
+  stopLiveSync();
+  clearInterval(verifyCooldownTimer);
+  const v = RE.state.verify || {};
+  const email = v.email || '';
+  const until = Number(v.cooldownUntil || 0);
+  const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  const text = v.message || `We sent a 6-digit code to ${email}. It expires in 15 minutes.`;
+  app.innerHTML = `
+  <div class="auth-split">
+    ${authHeroHtml()}
+    <main class="auth-panel">
+      <div class="auth-card">
+        <h2>Enter your code</h2>
+        <p class="muted" style="margin:0 0 14px">${esc(text)}</p>
+        <form data-form="verify-email" novalidate>
+          <input type="hidden" name="email" value="${esc(email)}">
+          <div class="field">
+            <label for="vc">6-digit code</label>
+            <input class="input" id="vc" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123456" aria-describedby="vc-msg">
+            <div class="field-msg" id="vc-msg" data-msg="code"></div>
+          </div>
+          <div class="form-summary" data-msg="summary" role="alert" hidden></div>
+          <button class="btn primary block" type="submit">Verify and continue</button>
+        </form>
+        <p style="margin:14px 0 0"><button type="button" class="btn ghost" id="vc-resend" data-act="verify-resend" ${left ? 'disabled' : ''}>${left ? `Send a new code in ${left}s` : 'Send a new code'}</button></p>
+        <p style="margin:12px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="login">← Back to sign in</button></p>
+      </div>
+    </main>
+  </div>`;
+  document.getElementById('vc')?.focus();
+  if (left) {
+    verifyCooldownTimer = setInterval(() => {
+      const btn = document.getElementById('vc-resend');
+      if (!btn) return clearInterval(verifyCooldownTimer);
+      const n = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (n <= 0) { clearInterval(verifyCooldownTimer); btn.disabled = false; btn.textContent = 'Send a new code'; }
+      else btn.textContent = `Send a new code in ${n}s`;
+    }, 1000);
+  }
+}
+async function verifySubmit(form) {
+  const btn = form.querySelector('button[type=submit]');
+  const origHtml = btn ? btn.innerHTML : '';
+  recoverMsg(form, 'code', '');
+  recoverSummary(form, '');
+  const fd = new FormData(form);
+  const email = String(fd.get('email') || '').trim().toLowerCase();
+  const digits = String(fd.get('code') || '').replace(/\D/g, '');
+  if (!digits) { recoverMsg(form, 'code', 'Type the 6-digit code from the email. It is the six numbers in the message.'); return; }
+  if (digits.length !== 6) { recoverMsg(form, 'code', `The code has 6 numbers. You typed ${digits.length}.`); return; }
+  if (btn) { btn.disabled = true; btn.innerHTML = `${icon('loader', 'spin')}<span>Checking…</span>`; }
+  setNavLoading(true);
+  try {
+    const res = await api('/api/v1/auth/verify-email', { method: 'POST', body: { email, code: digits }, silent: true });
+    RE.state.verify = null;
+    rememberAuth(res.token, res.csrf);
+    invalidateCaches();
+    RE.state.me = { user: res.user, tenant: res.tenant };
+    RE.offlineOutbox.purgeForeign();
+    ensureShell({});
+    startLiveSync();
+    const targetHash = '#/dashboard';
+    if (location.hash !== targetHash) location.hash = targetHash;
+    else await route({ force: true });
+    toast('Email verified. Welcome.', 'ok');
+  } catch (err) {
+    const c = err && err.code;
+    if (!err || !err.status) recoverSummary(form, 'You appear to be offline, or the connection dropped. Check your internet connection, then press the button again. Nothing was saved.');
+    else if (c === 'VERIFY_CODE_WRONG') recoverMsg(form, 'code', err.message);
+    else if (c === 'VERIFY_CODE_EXPIRED' || c === 'VERIFY_TOO_MANY') recoverSummary(form, err.message);
+    else if (err.status === 429) recoverSummary(form, err.message || 'Too many attempts. Wait a few minutes, then try again.');
+    else recoverSummary(form, err.message || 'We could not verify this code. Try again, or press Send a new code.');
+    if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+  } finally {
+    setNavLoading(false);
+  }
+}
+async function verifyResend(el) {
+  const v = RE.state.verify || {};
+  if (!v.email) return renderAuth('login');
+  el.disabled = true;
+  try {
+    const res = await api('/api/v1/auth/verify-email/resend', { method: 'POST', body: { email: v.email }, silent: true });
+    RE.state.verify = { ...v, message: res.message, cooldownUntil: Date.now() + 30000 };
+    renderVerify();
+  } catch (err) {
+    const wait = /Wait (\d+) seconds/.exec((err && err.message) || '');
+    if (wait) {
+      RE.state.verify = { ...v, cooldownUntil: Date.now() + Number(wait[1]) * 1000 };
+      renderVerify();
+    } else {
+      el.disabled = false;
+      toast((err && err.message) || 'We could not send a new code. Try again in a minute.', '');
+    }
+  }
 }
 
 /* ---------------- Forgot email or password (help and reset screens) ---------------- */
@@ -1276,26 +1378,19 @@ function renderAuthRecovery(mode) {
       ${authHeroHtml()}
       <main class="auth-panel">
         <div class="auth-card">
-          <h2>Need help signing in?</h2>
-          <p class="muted">Choose the case that fits you.</p>
-          <section aria-labelledby="rec-know" style="margin-top:14px">
-            <h3 id="rec-know" style="font-size:1rem;margin:0 0 6px">I know my email, but not my password</h3>
-            <p class="muted" style="margin:0 0 10px">We send a reset link to that address. The link works once and expires in 30 minutes.</p>
-            <form data-form="recover-request" novalidate>
-              <div class="field">
-                <label for="rec-email">Work email</label>
-                <input class="input" id="rec-email" name="email" type="email" required maxlength="254" autocomplete="username" placeholder="you@yourcompany.in" aria-describedby="rec-email-msg">
-                <div class="field-msg" id="rec-email-msg" data-msg="email"></div>
-              </div>
-              <div class="form-summary" data-msg="summary" role="alert" hidden></div>
-              <button class="btn primary block" type="submit">Send reset link</button>
-            </form>
-          </section>
-          <section aria-labelledby="rec-forgot" style="margin-top:20px">
-            <h3 id="rec-forgot" style="font-size:1rem;margin:0 0 6px">I forgot the email I use</h3>
-            <p class="muted" style="margin:0">Ask the owner or an admin of your workspace. They can see your sign-in email in the team list. For your protection, we cannot look up accounts by name or phone number.</p>
-          </section>
-          <p style="margin:18px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="login">← Back to sign in</button></p>
+          <h2>Reset your password</h2>
+          <p class="muted">Type the email you use to sign in. We send a link that works once and expires in 30 minutes.</p>
+          <form data-form="recover-request" novalidate style="margin-top:14px">
+            <div class="field">
+              <label for="rec-email">Work email</label>
+              <input class="input" id="rec-email" name="email" type="email" required maxlength="254" autocomplete="username" placeholder="you@yourcompany.in" aria-describedby="rec-email-msg">
+              <div class="field-msg" id="rec-email-msg" data-msg="email"></div>
+            </div>
+            <div class="form-summary" data-msg="summary" role="alert" hidden></div>
+            <button class="btn primary block" type="submit">Send reset link</button>
+          </form>
+          <p class="muted" style="margin:18px 0 0">Forgot your email too? Ask the owner or an admin of your workspace. They can see your sign-in email in the team list.</p>
+          <p style="margin:14px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="login">← Back to sign in</button></p>
         </div>
       </main>
     </div>`;
@@ -1711,6 +1806,7 @@ document.addEventListener('click', (e) => {
     return route({ force: true });
   }
   if (act === 'auth-mode') return renderAuth(el.dataset.mode);
+  if (act === 'verify-resend') return verifyResend(el);
   if (act === 'copy-text') {
     const txt = el.dataset.text || '';
     if (navigator.clipboard && txt) {
@@ -1750,6 +1846,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const kind = form.dataset.form;
   if (kind === 'recover-request' || kind === 'recover-confirm') return authRecoverSubmit(form, kind);
+  if (kind === 'verify-email') return verifySubmit(form);
   const fd = new FormData(form);
   const payload = Object.fromEntries(fd.entries());
 
@@ -1765,6 +1862,11 @@ document.addEventListener('submit', async (e) => {
     setNavLoading(true);
     try {
       const res = await api('/api/v1/auth/' + kind, { method: 'POST', body: payload, silent: true });
+      if (res.verify_required) {
+        RE.state.verify = { email: res.email, message: res.message, cooldownUntil: Date.now() + 30000 };
+        renderVerify();
+        return;
+      }
       if (res.mfa_required) {
         RE.state.mfa = { ...res, recovery: false };
         renderAuth();
@@ -1783,6 +1885,11 @@ document.addEventListener('submit', async (e) => {
       else await route({ force: true });
       toast(`Welcome back, ${(res.user && res.user.name ? res.user.name : 'Operator').split(' ')[0]}`, 'ok');
     } catch (err) {
+      if (err && err.code === 'EMAIL_NOT_VERIFIED') {
+        RE.state.verify = { email: String(payload.email || '').trim().toLowerCase(), message: err.message, cooldownUntil: 0 };
+        renderVerify();
+        return;
+      }
       authErrorToUi(form, kind, err);
       if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
     } finally {
@@ -2020,7 +2127,6 @@ function authValidate(kind, payload, form) {
   }
   if (kind === 'signup') {
     if (!String(payload.org_name || '').trim()) { authSetFieldMsg(form, 'org_name', 'Type your business name. Buyers will see it on your documents.'); ok = false; }
-    if (!String(payload.name || '').trim()) { authSetFieldMsg(form, 'name', 'Type your name, so your team knows who owns this account.'); ok = false; }
     const pw = String(payload.password || '');
     if (pw.length < 15) { authSetFieldMsg(form, 'password', `Use at least 15 characters. You have ${pw.length} so far.`); ok = false; }
   } else if (!payload.password) {

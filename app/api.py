@@ -386,6 +386,32 @@ def out_agent(a: dict) -> dict:
 # ==========================================================================
 # Auth
 # ==========================================================================
+def _name_from_email(email: str) -> str:
+    local = re.sub(r"[._+\-]+", " ", email.split("@", 1)[0]).strip()
+    return (local.title() or "Owner")[:80]
+
+
+def _verify_record(code: str) -> dict:
+    return {"h": rec_mod.code_hash(code), "exp": now() + rec_mod.CODE_TTL_SECONDS,
+            "tries": 0, "sent_at": now()}
+
+
+def _verify_code_sent(ctx: Ctx, tid: str, user: dict, code: str) -> dict:
+    email = user["email"]
+    result = mail_mod.send(email, rec_mod.CODE_EMAIL_SUBJECT, rec_mod.code_email_text(code))
+    sent = result["status"] == "sent"
+    ctx.store.audit(tid, email, "auth.signup_code_sent", user["id"],
+                    {"ip": ctx.client_ip, "delivery": result["status"]})
+    return {"ok": True, "verify_required": True, "email": email,
+            "delivery": "sent" if sent else "failed",
+            "message": rec_mod.MSG["verify_sent"] if sent else rec_mod.MSG["verify_failed"]}
+
+
+def _unverified_user(ctx: Ctx, email: str) -> dict | None:
+    hits = [u for u in ctx.store.db["users"] if u.get("email") == email and u.get("email_verified") is False]
+    return hits[0] if len(hits) == 1 else None
+
+
 @route("POST", r"/api/v1/auth/signup", public=True, bucket="auth")
 def auth_signup(ctx: Ctx) -> dict:
     if neon.auth_mode() == "neon":
@@ -395,8 +421,9 @@ def auth_signup(ctx: Ctx) -> dict:
             "Local password accounts are disabled while RE_AUTH_MODE=neon; sign up through Neon Auth.",
         )
     org = ctx.body_str("org_name", 80, required=True)
-    name = ctx.body_str("name", 80, required=True)
     email = ctx.body_str("email", 254, required=True).lower()
+    # The name is asked for after first value (onboarding). Until then it comes from the email.
+    name = ctx.body_str("name", 80) or _name_from_email(email)
     password = str(ctx.body.get("password", ""))
     if not sec.valid_email(email):
         raise ApiError(400, "VALIDATION_FAILED", "Enter a valid work email.")
@@ -404,6 +431,10 @@ def auth_signup(ctx: Ctx) -> dict:
         raise ApiError(422, "WEAK_PASSWORD", f"Password must be at least {sec.NEW_PASSWORD_MIN} characters.")
     if any(u["email"] == email for u in ctx.store.db["users"]):
         raise ApiError(409, "DUPLICATE_ACCOUNT", "That email already has an account.")
+    # With an email provider connected, the owner must enter a code sent to that address
+    # before the first session. Without one, no code can be sent, so sign-up stays open.
+    ready, _why = mail_mod.configured()
+    verify_code = rec_mod.new_code() if ready else ""
 
     tid = nid("tnt")
     slug = re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")[:40] or "tenant"
@@ -453,16 +484,78 @@ def auth_signup(ctx: Ctx) -> dict:
             "mfa_enabled": False,
             "failed_attempts": 0,
             "last_login": now(),
+            **({"email_verified": False, "verify": _verify_record(verify_code)} if verify_code else {}),
         },
     )
     ctx.store.audit(tid, email, "tenant.created", tid, {"org": org})
     ctx.store.audit(tid, email, "user.role_assigned", user["id"], {"role": "owner"})
+    if verify_code:
+        return _verify_code_sent(ctx, tid, user, verify_code)
+    ctx.store.audit(tid, email, "auth.signup_verify_skipped", user["id"], {"reason": "no_email_provider"})
     issued = _start_session(ctx, user, {"id": tid}, amr=["pwd"])
     return {
         **issued,
         "user": {"id": user["id"], "name": name, "email": email, "role": "owner"},
         "tenant": {"id": tid, "name": org, "slug": slug, "plan": "trial"},
     }
+
+
+@route("POST", r"/api/v1/auth/verify-email", public=True, bucket="auth")
+def auth_verify_email(ctx: Ctx) -> dict:
+    """Confirm the 6-digit code sent at sign-up. Success opens the first session."""
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    email = ctx.body_str("email", 254, required=True).lower()
+    code = re.sub(r"\D", "", str(ctx.body.get("code", "") or ""))[:6]
+    u = _unverified_user(ctx, email)
+    if not u:
+        # Same answer for an unknown address, so the form cannot be used to find accounts.
+        raise ApiError(400, "VERIFY_CODE_WRONG", rec_mod.MSG["verify_unknown"])
+    v = u.get("verify") or {}
+    if int(v.get("exp") or 0) < now():
+        raise ApiError(400, "VERIFY_CODE_EXPIRED", rec_mod.MSG["verify_expired"])
+    tries = int(v.get("tries") or 0)
+    if tries >= rec_mod.CODE_MAX_TRIES:
+        raise ApiError(429, "VERIFY_TOO_MANY", rec_mod.MSG["verify_too_many"])
+    if len(code) != 6 or not sec.hmac.compare_digest(str(v.get("h") or ""), rec_mod.code_hash(code)):
+        ctx.store.update("users", u["tenant_id"], u["id"], {"verify": {**v, "tries": tries + 1}})
+        ctx.store.audit(u["tenant_id"], email, "auth.verify_failed", u["id"], {"ip": ctx.client_ip})
+        left = max(0, rec_mod.CODE_MAX_TRIES - (tries + 1))
+        raise ApiError(400, "VERIFY_CODE_WRONG", rec_mod.MSG["verify_wrong"].format(left=left))
+    ctx.store.update("users", u["tenant_id"], u["id"], {"email_verified": True, "verify": None})
+    ctx.store.audit(u["tenant_id"], email, "auth.email_verified", u["id"], {"ip": ctx.client_ip})
+    user = next(x for x in ctx.store.db["users"] if x["id"] == u["id"])
+    tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == u["tenant_id"]), {"id": u["tenant_id"]})
+    issued = _start_session(ctx, user, {"id": u["tenant_id"]}, amr=["pwd"])
+    return {
+        **issued,
+        "user": {"id": user["id"], "name": user.get("name", ""), "email": email, "role": user.get("role", "owner")},
+        "tenant": {"id": tenant["id"], "name": tenant.get("name", ""), "slug": tenant.get("slug", ""),
+                   "plan": tenant.get("plan", "trial")},
+    }
+
+
+@route("POST", r"/api/v1/auth/verify-email/resend", public=True, bucket="auth")
+def auth_verify_resend(ctx: Ctx) -> dict:
+    """Send a new code. Answers the same way whether or not the address has a waiting account."""
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    email = ctx.body_str("email", 254, required=True).lower()
+    ready, _why = mail_mod.configured()
+    if not ready:
+        return {"ok": True, "delivery": "not_sent", "message": rec_mod.MSG["verify_failed"]}
+    key = sec.sha256_hex("verify-resend:" + email)[:32]
+    allowed, _remaining, retry = sec.LIMITER.check("verify_resend", key)
+    if not allowed:
+        raise ApiError(429, "RATE_LIMITED", f"Wait {retry} seconds, then press Send a new code again.")
+    u = _unverified_user(ctx, email)
+    if u and now() - int((u.get("verify") or {}).get("sent_at") or 0) >= rec_mod.CODE_RESEND_COOLDOWN:
+        code = rec_mod.new_code()
+        ctx.store.update("users", u["tenant_id"], u["id"], {"verify": _verify_record(code)})
+        result = mail_mod.send(email, rec_mod.CODE_EMAIL_SUBJECT, rec_mod.code_email_text(code))
+        ctx.store.audit(u["tenant_id"], email, "auth.verify_resent", u["id"],
+                        {"ip": ctx.client_ip, "delivery": result["status"]})
+    return {"ok": True, "delivery": "sent", "message": rec_mod.MSG["verify_resend_ok"]}
 
 
 @route("POST", r"/api/v1/platform/setup-super-admin", public=True, bucket="auth")
@@ -522,6 +615,11 @@ def auth_login(ctx: Ctx) -> dict:
         ctx.store.update("users", u["tenant_id"], u["id"], patch)
         ctx.store.audit(u["tenant_id"], email, "auth.login_failed", u["id"], {"ip": ctx.client_ip, "failures": failures})
         raise ApiError(401, "UNAUTHENTICATED", "Email or password is incorrect.")
+    # Sign-up verification (only for accounts created while a provider was connected).
+    # Checked after the password, so a wrong password still gets the generic answer.
+    if u.get("email_verified") is False:
+        ctx.store.audit(u["tenant_id"], email, "auth.login_unverified", u["id"], {"ip": ctx.client_ip})
+        raise ApiError(403, "EMAIL_NOT_VERIFIED", rec_mod.MSG["login_unverified"])
     # Suspended business (1.41.5): members other than owners get no session at all.
     # Owners are let through so the business can always reverse the suspension.
     susp_tenant = next((t for t in ctx.store.db["tenants"] if t["id"] == u["tenant_id"]), {})
@@ -1090,6 +1188,8 @@ def auth_recover_confirm(ctx: Ctx) -> dict:
         "reset": {"h": "", "exp": 0, "used_at": now()},
         "failed_attempts": 0,
         "locked_until": 0,
+        # Opening the reset link proves the mailbox, so an unverified owner is verified too.
+        **({"email_verified": True, "verify": None} if u.get("email_verified") is False else {}),
     })
     sess.revoke_all(ctx.store, u["tenant_id"], u["id"], "password_reset")
     ctx.store.audit(u["tenant_id"], u["email"], "auth.password_reset", u["id"],
