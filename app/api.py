@@ -5966,8 +5966,9 @@ def social_create(ctx: Ctx) -> dict:
 def social_patch(ctx: Ctx) -> dict:
     ctx.require("write")
     patch = sec.pick(ctx.body, {"status", "scheduled_at", "text", "channel"})
-    if patch.get("status") == "published" and ctx.role not in ("owner", "manager"):
-        raise ApiError(403, "FORBIDDEN_SCOPE", "Publishing requires a manager or above (brand-safety gate).")
+    if patch.get("status") == "published":
+        # docs/56 H3: only the gated publish route may set published (RERA and guardrail checks).
+        raise ApiError(422, "USE_PUBLISH_ROUTE", "Publish through POST /api/v1/social/{id}/publish. That route applies the RERA and guardrail checks.")
     p = ctx.store.update("social", ctx.tid, ctx.params["sid"], patch)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Post not found.")
@@ -5977,7 +5978,14 @@ def social_patch(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/campaigns")
 def campaigns_list(ctx: Ctx) -> dict:
-    return {"campaigns": ctx.store.all("campaigns", ctx.tid)}
+    return {"campaigns": [_with_sync(c) for c in ctx.store.all("campaigns", ctx.tid)]}
+
+
+def _with_sync(camp: dict) -> dict:
+    """docs/56 H2: no ads connector category exists yet, so no campaign is sent to a platform."""
+    out = dict(camp)
+    out["platform_sync"] = "not_connected"
+    return out
 
 
 @route("POST", r"/api/v1/campaigns")
@@ -6010,7 +6018,7 @@ def campaigns_create(ctx: Ctx) -> dict:
         prefix="cmp",
     )
     ctx.audit("campaign.created", c["id"], {"platform": c["platform"], "budget": c["budget_daily"]})
-    return {"campaign": c}
+    return {"campaign": _with_sync(c)}
 
 
 @route("PATCH", r"/api/v1/campaigns/(?P<cid>[\w]+)")
@@ -6046,7 +6054,7 @@ def campaigns_patch(ctx: Ctx) -> dict:
             raise ApiError(422, "ADS_MONTHLY_SPEND_CAP_EXCEEDED", "Cannot activate campaign: monthly hard spend cap reached.")
     c = ctx.store.update("campaigns", ctx.tid, ctx.params["cid"], patch)
     ctx.audit("campaign.updated", c["id"], patch)
-    return {"campaign": c}
+    return {"campaign": _with_sync(c)}
 
 
 @route("GET", r"/api/v1/ads/policy")
@@ -6204,14 +6212,88 @@ def pages_list(ctx: Ctx) -> dict:
     return {"pages": ctx.store.all("pages", ctx.tid)}
 
 
+PAGE_LIMIT = 60
+PAGE_SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def _page_fields(data: dict, *, partial: bool) -> dict:
+    """Validate site-page fields (docs/56 §3.1). Plain text only: no HTML is stored."""
+    out: dict = {}
+    if not partial or "title" in data:
+        title = str(data.get("title") or "").strip()
+        if not 3 <= len(title) <= 120:
+            raise ApiError(422, "VALIDATION_FAILED", "title must be 3 to 120 characters.")
+        out["title"] = title
+    if not partial or "slug" in data:
+        slug = str(data.get("slug") or "").strip().lower()
+        if not 2 <= len(slug) <= 60 or not PAGE_SLUG_RE.fullmatch(slug):
+            raise ApiError(422, "VALIDATION_FAILED", "slug must be 2 to 60 lowercase letters or digits, with single hyphens.")
+        out["slug"] = slug
+    if not partial or "body" in data:
+        text = str(data.get("body") or "")
+        if len(text) > 20000:
+            raise ApiError(422, "VALIDATION_FAILED", "body must be at most 20,000 characters.")
+        out["body"] = text
+    if not partial or "seo_title" in data:
+        seo_t = str(data.get("seo_title") or "").strip()
+        if len(seo_t) > 70:
+            raise ApiError(422, "VALIDATION_FAILED", "SEO title must be at most 70 characters.")
+        out["seo_title"] = seo_t
+    if not partial or "seo_description" in data:
+        seo_d = str(data.get("seo_description") or "").strip()
+        if len(seo_d) > 160:
+            raise ApiError(422, "VALIDATION_FAILED", "SEO description must be at most 160 characters.")
+        out["seo_description"] = seo_d
+    if not partial or "published" in data:
+        out["published"] = bool(data.get("published"))
+    return out
+
+
+@route("POST", r"/api/v1/pages")
+def pages_create(ctx: Ctx) -> dict:
+    ctx.require("write")
+    fields = _page_fields(ctx.body, partial=False)
+    rows = ctx.store.all("pages", ctx.tid)
+    if len(rows) >= PAGE_LIMIT:
+        raise ApiError(422, "PAGE_LIMIT", f"A workspace can have at most {PAGE_LIMIT} site pages.")
+    if any(r.get("slug") == fields["slug"] for r in rows):
+        raise ApiError(409, "SLUG_TAKEN", "Another page in this workspace already uses that address.")
+    fields["created_at"] = now()
+    fields["updated_at"] = now()
+    p = ctx.store.insert("pages", ctx.tid, fields, prefix="pag")
+    ctx.audit("page.created", p["id"], {"slug": p.get("slug")})
+    return {"page": p}
+
+
 @route("PATCH", r"/api/v1/pages/(?P<pgid>[\w]+)")
 def pages_patch(ctx: Ctx) -> dict:
     ctx.require("write")
-    p = ctx.store.update("pages", ctx.tid, ctx.params["pgid"], sec.pick(ctx.body, {"title", "body", "published"}))
+    pid = ctx.params["pgid"]
+    current = ctx.store.get("pages", ctx.tid, pid)
+    if not current:
+        raise ApiError(404, "NOT_FOUND", "Page not found.")
+    fields = _page_fields(ctx.body, partial=True)
+    if "slug" in fields and fields["slug"] != current.get("slug"):
+        if any(r.get("slug") == fields["slug"] and r.get("id") != pid for r in ctx.store.all("pages", ctx.tid)):
+            raise ApiError(409, "SLUG_TAKEN", "Another page in this workspace already uses that address.")
+    fields["updated_at"] = now()
+    p = ctx.store.update("pages", ctx.tid, pid, fields)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Page not found.")
     ctx.audit("page.updated", p["id"], {"slug": p.get("slug")})
     return {"page": p}
+
+
+@route("DELETE", r"/api/v1/pages/(?P<pgid>[\w]+)")
+def pages_delete(ctx: Ctx) -> dict:
+    ctx.require("write")
+    pid = ctx.params["pgid"]
+    current = ctx.store.get("pages", ctx.tid, pid)
+    if not current:
+        raise ApiError(404, "NOT_FOUND", "Page not found.")
+    ctx.store.remove("pages", ctx.tid, pid)
+    ctx.audit("page.deleted", pid, {"slug": current.get("slug")})
+    return {"deleted": True}
 
 
 # ==========================================================================
@@ -6499,9 +6581,9 @@ def integrations_connect(ctx: Ctx) -> dict:
     rows = [i for i in ctx.store.all("integrations", ctx.tid) if i.get("slug") == slug]
     if not rows:
         raise ApiError(404, "NOT_FOUND", "Unknown connector.")
-    upd = ctx.store.update("integrations", ctx.tid, rows[0]["id"], {"status": "connected", "connected_at": now(), "health": "healthy"})
-    ctx.audit("integration.connected", slug, {})
-    return {"integration": upd}
+    # docs/56 H1: this route never marks a provider connection as live. The provider setup
+    # happens in Connections, and no provider handshake exists behind this record yet.
+    raise ApiError(409, "NOT_CONFIGURED", "This connection is not set up with the provider yet. Connect it from Connections.")
 
 
 @route("POST", r"/api/v1/integrations/(?P<slug>[\w\-]+)/disconnect")

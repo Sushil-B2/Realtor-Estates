@@ -10,13 +10,13 @@ RE.views.funnels = async () => {
     title: 'Funnels & website',
     crumb: `${fres.funnels.length} funnels · ${pages.pages.length} site pages · public rendering is JS-free`,
     html: `
-    ${marketingWebsiteSelector(fres.funnels)}
+    ${marketingWebsiteSelector(fres.funnels, tenant.id)}
     <div class="page-head">
       <div><h1>Funnels &amp; website</h1>
         <div class="sub">Buyer-facing surfaces render server-side with escaped output, so they work on a 2G phone with JavaScript disabled — and they capture consent before anything else happens.</div></div>
       <div class="actions">
         <button class="btn" data-act="marketing-trust-pack-modal">Trust badges</button>
-        <a class="btn" href="/site/${encodeURIComponent(((RE.state && RE.state.me && RE.state.me.tenant) || {}).id || '')}" target="_blank" rel="noopener noreferrer">${icon('eye')}View website</a>
+        <a class="btn" href="/site/${encodeURIComponent(tenant.id || '')}" target="_blank" rel="noopener noreferrer">${icon('eye')}View website</a>
         <button class="btn primary" data-act="new-funnel">${icon('plus')}New form page</button>
       </div>
     </div>
@@ -46,12 +46,15 @@ RE.views.funnels = async () => {
     </div>
 
     <div class="card" style="margin-bottom:16px">
-      <div class="card-head"><h2>Website pages</h2><span class="sub">server-rendered · escaped · no external assets</span></div>
+      <div class="card-head"><h2>Website pages</h2><span class="sub">server-rendered · escaped · no external assets · only this workspace</span>
+        <button class="btn sm right" data-act="new-page">${icon('plus')}New page</button></div>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Page</th><th>Slug</th><th>Status</th><th>Body</th><th></th></tr></thead>
-        <tbody>${pages.pages.map((p) => `<tr><td class="cell-strong">${esc(p.title)}</td><td class="mono small">/${esc(p.slug)}</td>
-          <td>${stageChip(p.published ? 'published' : 'draft')}</td><td class="small muted">${esc((p.body || '').slice(0, 90))}…</td>
-          <td><button class="btn sm" data-act="edit-page" data-id="${esc(p.id)}">Edit</button></td></tr>`).join('')}</tbody>
+        <thead><tr><th>Page</th><th>Address</th><th>Status</th><th>Body</th><th></th></tr></thead>
+        <tbody>${pages.pages.map((p) => `<tr><td class="cell-strong">${esc(p.title)}</td>
+          <td class="mono small">${p.published ? `<a href="/site/${encodeURIComponent(tenant.id || '')}/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">/${esc(p.slug)}</a>` : `/${esc(p.slug)} <span class="xs muted">(not public)</span>`}</td>
+          <td>${stageChip(p.published ? 'published' : 'draft')}</td><td class="small muted">${esc((p.body || '').slice(0, 90))}${(p.body || '').length > 90 ? '…' : ''}</td>
+          <td class="row"><button class="btn sm" data-act="edit-page" data-id="${esc(p.id)}">Edit</button>
+            <button class="btn sm ghost" data-act="delete-page" data-id="${esc(p.id)}">Delete</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted small">No site pages yet. Use New page to add one.</td></tr>'}</tbody>
       </table></div>
     </div>
 
@@ -175,26 +178,75 @@ RE.actions['form:edit-funnel'] = async (payload, form) => {
   } catch (_) {}
 };
 
+function pageFormHtml(p) {
+  const v = p || {};
+  return `<div class="field"><label for="pg-title">Title</label><input class="input" id="pg-title" name="title" required minlength="3" maxlength="120" value="${esc(v.title || '')}"></div>
+    <div class="field"><label for="pg-slug">Address (slug)</label><input class="input mono" id="pg-slug" name="slug" required minlength="2" maxlength="60" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${esc(v.slug || '')}" placeholder="about-us">
+      <p class="hint">Lowercase letters, digits and single hyphens, for example <span class="mono">about-us</span>.</p></div>
+    <div class="field"><label for="pg-body">Body</label><textarea class="input" id="pg-body" name="body" maxlength="20000" style="min-height:130px">${esc(v.body || '')}</textarea>
+      <p class="hint">Plain text. Leave a blank line between paragraphs.</p></div>
+    <div class="field"><label for="pg-seo-t">Search title (optional)</label><input class="input" id="pg-seo-t" name="seo_title" maxlength="70" value="${esc(v.seo_title || '')}"></div>
+    <div class="field"><label for="pg-seo-d">Search description (optional)</label><textarea class="input" id="pg-seo-d" name="seo_description" maxlength="160">${esc(v.seo_description || '')}</textarea></div>
+    <div class="check"><input type="checkbox" name="published" id="pg-pub" ${v.published ? 'checked' : ''}><label for="pg-pub" style="font-weight:400">Published (visible to the public)</label></div>`;
+}
+
+function pagePayload(payload) {
+  return { title: payload.title, slug: payload.slug, body: payload.body || '', seo_title: payload.seo_title || '', seo_description: payload.seo_description || '', published: !!payload.published };
+}
+
+RE.actions['new-page'] = () => {
+  modal({
+    title: 'New site page',
+    body: `<form data-form="create-page">${pageFormHtml({})}</form>`,
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-page">Create page</button>`,
+  });
+};
+
+RE.actions['form:create-page'] = async (payload) => {
+  try {
+    await api('/api/v1/pages', { method: 'POST', body: pagePayload(payload) });
+    closeModal();
+    toast('Page created in this workspace', 'ok');
+    route();
+  } catch (_) {}
+};
+
 RE.actions['edit-page'] = async (el) => {
   const res = await api('/api/v1/pages');
   const p = res.pages.find((x) => x.id === el.dataset.id);
+  if (!p) { toast('That page no longer exists.', 'warn'); return; }
   modal({
-    title: 'Edit page — ' + p.slug,
-    body: `<form data-form="edit-page" data-id="${esc(p.id)}">
-      <div class="field"><label>Title</label><input class="input" name="title" value="${esc(p.title)}" maxlength="120"></div>
-      <div class="field"><label>Body</label><textarea class="input" name="body" style="min-height:130px">${esc(p.body)}</textarea></div>
-      <div class="check"><input type="checkbox" name="published" id="pp" ${p.published ? 'checked' : ''}><label for="pp" style="font-weight:400">Published</label></div>
-      <p class="hint">Plain text only.</p>
-    </form>`,
+    title: 'Edit page — /' + p.slug,
+    body: `<form data-form="edit-page" data-id="${esc(p.id)}">${pageFormHtml(p)}</form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="edit-page">Save page</button>`,
   });
 };
 
 RE.actions['form:edit-page'] = async (payload, form) => {
   try {
-    await api('/api/v1/pages/' + form.dataset.id, { method: 'PATCH', body: { title: payload.title, body: payload.body, published: !!payload.published } });
+    await api('/api/v1/pages/' + form.dataset.id, { method: 'PATCH', body: pagePayload(payload) });
     closeModal();
     toast('Page saved', 'ok');
+    route();
+  } catch (_) {}
+};
+
+RE.actions['delete-page'] = async (el) => {
+  const res = await api('/api/v1/pages');
+  const p = res.pages.find((x) => x.id === el.dataset.id);
+  if (!p) { toast('That page no longer exists.', 'warn'); return; }
+  modal({
+    title: 'Delete page /' + p.slug + '?',
+    body: `<p class="small">This removes “${esc(p.title)}” from your website. Its public address will show “Site not found”. This cannot be undone.</p>`,
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn danger" data-act="confirm-delete-page" data-id="${esc(p.id)}">Delete page</button>`,
+  });
+};
+
+RE.actions['confirm-delete-page'] = async (el) => {
+  try {
+    await api('/api/v1/pages/' + el.dataset.id, { method: 'DELETE' });
+    closeModal();
+    toast('Page deleted', 'ok');
     route();
   } catch (_) {}
 };
@@ -215,6 +267,10 @@ RE.views.social = async () => {
       <div><h1>Social studio</h1>
         <div class="sub">Draft, schedule and review. Agents can produce drafts and suggested angles; a manager or above must approve publishing (brand-safety + RERA advertising rules).</div></div>
       <div class="actions"><button class="btn primary" data-act="new-post">${icon('plus')}New post</button></div>
+    </div>
+
+    <div class="card card-pad" style="margin-bottom:14px;border-left:3px solid var(--amber,#b7791f)" role="note">
+      <span class="small">Posts are recorded in your CRM. Nothing is sent to a channel until that channel is connected, so “Mark as posted” does not mean the post is live.</span>
     </div>
 
     <div class="card" style="margin-bottom:14px">
@@ -240,9 +296,9 @@ RE.views.social = async () => {
           <td><div class="cell-strong" style="max-width:420px">${esc(p.text)}</div><div class="cell-sub">${esc(p.media_hint || '')}</div></td>
           <td><span class="chip grey xs">${esc(p.channel)}</span></td>
           <td class="small muted">${fmtDate(p.scheduled_at)} ${fmtTime(p.scheduled_at)}</td>
-          <td>${stageChip(p.status)}</td>
+          <td>${p.status === 'published' ? `<span class="chip grey xs">${p.delivery_mode === 'custom_connector' ? 'Posted to channel' : 'Marked as posted (CRM)'}</span>` : stageChip(p.status)}</td>
           <td class="small muted">${p.engagement ? `${fmtNum(p.engagement.likes)} ♥ · ${fmtNum(p.engagement.comments)} 💬` : '—'}</td>
-          <td class="row">${p.status !== 'published' ? `<button class="btn sm" data-act="publish-post" data-id="${esc(p.id)}">Publish</button>` : ''}
+          <td class="row">${p.status !== 'published' ? `<button class="btn sm" data-act="publish-post" data-id="${esc(p.id)}">Mark as posted</button>` : ''}
             <button class="btn sm ghost" data-act="draft-social-ai" data-id="${esc(p.id)}" aria-label="Write with AI" title="Write with AI">${icon('sparkles')}</button></td></tr>`).join('')}</tbody>
       </table></div>
     </div>`,
@@ -250,9 +306,12 @@ RE.views.social = async () => {
 };
 
 RE.actions['publish-post'] = async (el) => {
+  // docs/56 H3: the gated publish route runs the RERA and guardrail checks. The toast reports the
+  // server's delivery_mode, never a claim that the post went live.
   try {
-    await api('/api/v1/social/' + el.dataset.id, { method: 'PATCH', body: { status: 'published', engagement: { likes: 0, comments: 0, shares: 0 } } });
-    toast('Published — brand-safety gate satisfied by your role', 'ok');
+    const res = await api('/api/v1/social/' + el.dataset.id + '/publish', { method: 'POST', body: {} });
+    if (res.delivery_mode === 'custom_connector') toast('Posted through your connected channel.', 'ok');
+    else toast('Recorded in the CRM. Nothing was posted: no channel is connected.', 'warn');
     route();
   } catch (_) {}
 };
@@ -308,11 +367,15 @@ RE.views.ads = async () => {
       </div>
     </div>
 
+    <div class="card card-pad" style="margin-bottom:14px;border-left:3px solid var(--amber,#b7791f)" role="note">
+      <b>Not connected to Google or Meta.</b> <span class="small muted">Campaigns and their numbers are stored in your CRM. Pausing or activating here does not change the campaign on the ad platform, and the figures are not live platform data. Connecting an ad account needs platform app setup first.</span>
+    </div>
+
     <div class="grid g-3" style="margin-bottom:14px">
       ${res.campaigns.map((c) => `<div class="card">
         <div class="card-head"><h2>${esc(c.name)}</h2><span class="right chip ${c.status === 'active' ? 'green' : c.status === 'paused' ? 'amber' : 'grey'}">${esc(c.status)}</span></div>
         <div class="card-body">
-          <div class="row xs muted"><span>${esc(c.platform)}</span><span class="spacer"></span><span>budget ${fmtMoney(c.budget_daily)}/day</span></div>
+          <div class="row xs muted"><span>${esc(c.platform)}</span><span class="chip grey xs" title="Not connected to ${esc(c.platform)}">CRM only</span><span class="spacer"></span><span>budget ${fmtMoney(c.budget_daily)}/day</span></div>
           <div class="grid g-2" style="margin-top:12px;gap:8px">
             <div><div class="xs muted">Spend</div><div class="b num">${fmtMoney(c.spend)}</div></div>
             <div><div class="xs muted">Leads</div><div class="b num">${fmtNum(c.leads)}</div></div>
@@ -321,7 +384,7 @@ RE.views.ads = async () => {
           </div>
           <div class="divider"></div>
           <div class="row">
-            <button class="btn sm" data-act="toggle-campaign" data-id="${esc(c.id)}" data-status="${c.status === 'active' ? 'paused' : 'active'}">${c.status === 'active' ? 'Pause' : 'Activate'}</button>
+            <button class="btn sm" data-act="toggle-campaign" data-id="${esc(c.id)}" data-status="${c.status === 'active' ? 'paused' : 'active'}">${c.status === 'active' ? 'Pause (CRM only)' : 'Activate (CRM only)'}</button>
             <button class="btn sm ghost" data-act="request-campaign-budget" data-id="${esc(c.id)}" data-budget="${esc(c.budget_daily)}">+25% Approval</button>
             <span class="xs muted right">${esc(c.objective)}</span>
           </div>
@@ -351,7 +414,7 @@ RE.views.ads = async () => {
 RE.actions['toggle-campaign'] = async (el) => {
   try {
     await api('/api/v1/campaigns/' + el.dataset.id, { method: 'PATCH', body: { status: el.dataset.status } });
-    toast('Campaign updated', 'ok');
+    toast('Campaign updated in the CRM. The ad platform was not changed (not connected).', 'ok');
     route();
   } catch (_) {}
 };
@@ -576,13 +639,13 @@ RE.actions['generate-saas-invoice'] = async () => {
 
 
 
-function marketingWebsiteSelector(funnels) {
+function marketingWebsiteSelector(funnels, tenantId) {
   // Each workspace sees only its own website. There is no shared or imported
   // site option: the link is built from this session's workspace id, and the
   // server renders only that workspace's pages, funnels and properties.
   const published = funnels.filter(f => f.published);
   const chosen = published.find(f => f.slug === RE.state.websiteFunnel) || published[0];
-  const tid = (RE.state.me && RE.state.me.tenant && RE.state.me.tenant.id) || '';
+  const tid = tenantId || '';
   const siteHref = tid ? '/site/' + encodeURIComponent(tid) : '';
   return `<section class="card card-pad" style="margin-bottom:20px" aria-label="Your website">
     <div class="row wrap"><div><h2>Your website</h2><p class="muted small" style="margin-top:6px">Only this workspace's website. Other workspaces cannot see its pages, funnels, leads or listings.</p></div></div>

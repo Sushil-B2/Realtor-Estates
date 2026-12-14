@@ -6,7 +6,7 @@ lawful lead extraction, funnels + public website, social scheduling, paid campai
 forecasting, and a security operations console with an offensive verification agent.
 
 > **Status:** working vertical slice — real server, real crypto, real guardrails, seeded demo tenant.
-> Not a mock-up: 352 API routes, 723 test functions (960 collected cases), 53 external red-team checks, 37 live proof scripts,
+> Not a mock-up: 354 API routes, 723 test functions (960 collected cases), 53 external red-team checks, 37 live proof scripts,
 > an adversarial testing agent with a hard policy gate, and no mandatory third-party runtime dependency
 > (`psycopg` only when the store runs on Postgres — which the demo now does).
 
@@ -64,7 +64,7 @@ python3 scripts/check_secrets.py --history   # fail-closed secret hygiene (CI-fr
 realtor-estates/
 ├── app/                    Python 3.13 · stdlib only
 │   ├── server.py           HTTP edge: static, funnel SSR, SSE, headers, cookies
-│   ├── api.py              /api/v1 — 352 routes, RBAC, CSRF, tenant isolation, audit
+│   ├── api.py              /api/v1 — 354 routes, RBAC, CSRF, tenant isolation, audit
 │   ├── store.py            tenant-scoped JSON store + hash-chained audit + demo seed
 │   ├── config.py           secret loading (.env → env), HKDF key derivation, redaction, inventory
 │   ├── security.py         ChaCha20 field encryption, scrypt, tokens, guardrails, SSRF
@@ -147,6 +147,8 @@ Full threat model, crypto choices and 5-year horizon: **[docs/05-TECH-SPEC-2026-
 Latest audit and fix log (2026-12-04): `docs/53-AUDIT-FIX-LOG-AND-PROJECT-SIZE.md`.
 
 How to use the CRM, step by step (v1.41.3, plain language): `docs/55-HOW-TO-USE-THE-CRM.md`.
+
+Marketing honesty, site pages and connection contracts (2026-12-14): `docs/56-MARKETING-HONESTY-SITE-PAGES-AND-CONNECTION-CONTRACTS.md`.
 Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 
 ---
@@ -165,14 +167,14 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 
 | What | Where | Count |
 |---|---|---|
-| API routes | `app/api.py` | **352** |
+| API routes | `app/api.py` | **354** |
 | Collections | `app/store.py` | **35** |
-| Test functions | `tests/` (82 files) | **951** |
-| Test cases collected | `pytest --collect-only` | **1039** |
+| Test functions | `tests/` (84 files) | **964** |
+| Test cases collected | `pytest --collect-only` | **1058** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |
-| Documents | `docs/*.md` | **55** |
+| Documents | `docs/*.md` | **56** |
 | App modules | `app/*.py` | **49** |
 | JS modules | `web/js/*.js` | **10** |
 

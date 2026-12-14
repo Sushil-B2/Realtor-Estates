@@ -1,6 +1,6 @@
 # 04 — API & Webhooks
 
-Base: `/api/v1`. 352 routes. JSON in, JSON out. All tenant-scoped routes are authorised from the
+Base: `/api/v1`. 354 routes. JSON in, JSON out. All tenant-scoped routes are authorised from the
 session, never from the payload.
 
 ---

@@ -479,6 +479,10 @@ RE.views.integrations = async () => {
       </div>
     </div>
 
+    <div class="card card-pad" style="margin-bottom:14px;border-left:3px solid var(--amber,#b7791f)" role="note">
+      <span class="small">These rows show the CRM record. Nothing here contacts a provider until that provider's app is set up, so “Connected” only appears when a real connection exists.</span>
+    </div>
+
     <div class="grid g-auto" style="margin-bottom:16px">
       ${res.integrations.map((i) => `<div class="card card-pad">
         <div class="row"><span class="agent-avatar" style="background:${colorFor(i.name)};width:30px;height:30px;font-size:11px">${esc(initials(i.name))}</span>
@@ -489,7 +493,9 @@ RE.views.integrations = async () => {
         <div class="row">
           <span class="xs muted">${i.status === 'connected' ? `health ${esc(i.health)} · sync ${timeAgo(i.last_sync)}` : 'not connected'}</span>
           <span class="spacer"></span>
-          <button class="btn sm ${i.status === 'connected' ? '' : 'primary'}" data-act="${i.status === 'connected' ? 'disconnect-int' : 'connect-int'}" data-slug="${esc(i.slug)}">${i.status === 'connected' ? 'Disconnect' : 'Connect'}</button>
+          ${i.status === 'connected'
+            ? `<button class="btn sm" data-act="disconnect-int" data-slug="${esc(i.slug)}">Disconnect</button>`
+            : `<button class="btn sm" disabled aria-disabled="true" title="The provider app for this connection is not set up yet.">Needs platform app setup</button>`}
         </div>
       </div>`).join('')}
     </div>

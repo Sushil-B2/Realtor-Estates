@@ -190,6 +190,39 @@ def _record_funnel_view(store: Any, funnel: dict, client_ip: str) -> None:
 
 
 
+_SITE_NOT_FOUND = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Site not found</title></head>'
+                   '<body><h1>Site not found</h1><p>This website address is not available.</p></body></html>')
+
+
+def render_public_page_route(store, ws_id: str, slug: str) -> tuple[int, str]:
+    """A published site page of one workspace (docs/56 §3.3). Anything else is the same 404."""
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", ws_id or "") or not api.PAGE_SLUG_RE.fullmatch(slug or ""):
+        return 404, _SITE_NOT_FOUND
+    tenant = store.get("tenants", ws_id, ws_id)
+    if not tenant:
+        return 404, _SITE_NOT_FOUND
+    page = next((p for p in store.all("pages", ws_id) if p.get("slug") == slug and p.get("published")), None)
+    if not page:
+        return 404, _SITE_NOT_FOUND
+    title = page.get("seo_title") or page.get("title") or ""
+    desc = page.get("seo_description") or ""
+    paras = "".join(f"<p>{sec.esc(chunk.strip())}</p>" for chunk in (page.get("body") or "").split("\n\n") if chunk.strip())
+    base = f"/site/{tenant['id']}"
+    return 200, (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{sec.esc(title)}</title><meta name=\"description\" content=\"{sec.esc(desc)}\">"
+        '<meta name="robots" content="index,follow">'
+        "<style>body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#0e1420;background:#f7f8fa}"
+        "header{background:#fff;border-bottom:1px solid #e3e7ec;padding:14px 22px}"
+        "header a{color:#0f6b52;text-decoration:none;font-weight:700}"
+        "main{max-width:760px;margin:0 auto;padding:32px 22px 80px}"
+        "h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.02em;line-height:1.1}p{margin:0 0 16px}</style></head>"
+        f"<body><header><a href=\"{sec.esc(base)}\">{sec.esc(tenant.get('name', ''))}</a></header>"
+        f"<main><h1>{sec.esc(page.get('title', ''))}</h1>{paras}</main></body></html>"
+    )
+
+
 def render_public_site(store, tenant: dict) -> str:
     """Public website of ONE workspace: only that workspace's published pages and funnels.
 
@@ -596,6 +629,11 @@ class Handler(BaseHTTPRequestHandler):
                     if f:
                         _record_funnel_view(STORE, f, self.client_ip())
                 return self._html(status, html)
+
+            if path.startswith("/site/") and path[len("/site/"):].strip("/").count("/") == 1:
+                ws_id, page_slug = path[len("/site/"):].strip("/").split("/", 1)
+                status, page_html = render_public_page_route(STORE, ws_id, page_slug)
+                return self._html(status, page_html)
 
             if path == "/site" or path.startswith("/site/"):
                 # Per-workspace public site (ux/site-isolation): keyed by workspace id.
