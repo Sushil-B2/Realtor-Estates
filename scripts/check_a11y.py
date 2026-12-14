@@ -27,8 +27,8 @@ def main() -> int:
         orig_store = srv_mod.STORE
         srv_mod.STORE = store
         try:
-            dummy = srv_mod.Handler.__new__(srv_mod.Handler)
-            site_html = dummy._public_site()
+            # Per-workspace public site: render the workspace's own site (the same renderer `/site/<id>` uses).
+            site_html = srv_mod.render_public_site(store, store.db["tenants"][0])
         finally:
             srv_mod.STORE = orig_store
 

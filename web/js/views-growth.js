@@ -16,7 +16,7 @@ RE.views.funnels = async () => {
         <div class="sub">Buyer-facing surfaces render server-side with escaped output, so they work on a 2G phone with JavaScript disabled — and they capture consent before anything else happens.</div></div>
       <div class="actions">
         <button class="btn" data-act="marketing-trust-pack-modal">Trust badges</button>
-        <a class="btn" href="/site" target="_blank" rel="noopener noreferrer">${icon('eye')}View website</a>
+        <a class="btn" href="/site/${encodeURIComponent(((RE.state && RE.state.me && RE.state.me.tenant) || {}).id || '')}" target="_blank" rel="noopener noreferrer">${icon('eye')}View website</a>
         <button class="btn primary" data-act="new-funnel">${icon('plus')}New form page</button>
       </div>
     </div>

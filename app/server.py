@@ -189,6 +189,67 @@ def _record_funnel_view(store: Any, funnel: dict, client_ip: str) -> None:
         flush_funnel_views(store)
 
 
+
+def render_public_site(store, tenant: dict) -> str:
+    """Public website of ONE workspace: only that workspace's published pages and funnels.
+
+    Keyed by workspace id (`/site/<tenant id>`). Nothing here reads another workspace.
+    """
+    tid = tenant["id"]
+    base = f"/site/{tid}"
+    pages = [p for p in store.all("pages", tid) if p.get("published")]
+    funnels = [f for f in store.all("funnels", tid) if f.get("published")]
+    props = [p for p in store.all("properties", tid) if p.get("status") == "available"][:6]
+    cards = "".join(
+        f"""<article class="card"><h3>{sec.esc(p['title'])}</h3>
+            <p class="meta">{sec.esc(p['type'])} · {sec.esc(p['locality'])}, {sec.esc(p['city'])} · {p['size_sqft']} sqft</p>
+            <p class="price">₹{p['price']/100000:.1f} L</p>
+            <p class="meta">RERA: {sec.esc(p.get('rera') or '—')} · {len(p.get('docs', []))} documents on file</p></article>"""
+        for p in props
+    )
+    fun = "".join(f'<a class="cta-link" href="/f/{sec.esc(f["slug"])}">{sec.esc(f["name"])} →</a>' for f in funnels)
+    body = "".join(f"<section><h2>{sec.esc(p['title'])}</h2><p>{sec.esc(p['body'])}</p></section>" for p in pages)
+    # Book-a-visit goes to THIS workspace's first published funnel, or to projects if it has none.
+    first_slug = funnels[0]["slug"] if funnels else None
+    book_href = f"/f/{sec.esc(first_slug)}" if first_slug else "#projects"
+    book_nav = f'<a href="{book_href}">Book a visit</a>'
+    book_btn = f'<a class="btn" href="{book_href}">Book a free site visit</a>' if first_slug else ""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{sec.esc(tenant['name'])} — clear-title land & plotted layouts</title>
+<meta name="description" content="RERA-registered plots, villas and land in Maharashtra. Documents before the price sheet.">
+<style>
+:root{{--ink:#0e1420;--muted:#5a6472;--brand:#0f6b52;--line:#e3e7ec;--bg:#f7f8fa}}
+*{{box-sizing:border-box}}body{{margin:0;font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);background:var(--bg)}}
+header{{background:#fff;border-bottom:1px solid var(--line);padding:14px 22px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0}}
+.brand{{font-weight:800;letter-spacing:-.02em}}.nav a{{color:var(--muted);text-decoration:none;margin-left:18px;font-size:14px}}
+.hero{{padding:56px 22px 32px;max-width:1080px;margin:0 auto}}
+.hero h1{{font-size:clamp(30px,5vw,52px);line-height:1.06;letter-spacing:-.03em;margin:0 0 14px;max-width:16ch}}
+.hero p{{color:var(--muted);font-size:19px;max-width:52ch}}
+.btn{{display:inline-block;background:var(--brand);color:#fff;padding:13px 20px;border-radius:11px;text-decoration:none;font-weight:650;margin-top:10px}}
+main{{max-width:1080px;margin:0 auto;padding:0 22px 80px}}
+.grid{{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));margin:18px 0}}
+.card{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px}}
+.card h3{{margin:0 0 4px;font-size:16px}}.meta{{color:var(--muted);font-size:13px;margin:2px 0}}
+.price{{font-weight:750;font-size:20px;margin:8px 0}}
+section{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;margin:14px 0}}
+h2{{font-size:20px;margin:0 0 8px;letter-spacing:-.01em}}
+.cta-link{{display:block;background:#e7f2ee;color:#0f4a38;padding:14px;border-radius:12px;text-decoration:none;font-weight:650;margin:10px 0}}
+footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-size:13px;text-align:center;background:#fff}}
+</style></head><body>
+<header><div class="brand">{sec.esc(tenant['name'])}</div>
+<nav class="nav"><a href="{base}">Home</a><a href="#projects">Projects</a><a href="#about">About</a>{book_nav}</nav></header>
+<div class="hero"><h1>Clear-title land, documents before the price sheet.</h1>
+<p>RERA-registered plotted layouts, villas and land parcels across Maharashtra. Every enquiry gets the 7/12, NA order, sanctioned layout and encumbrance status before you spend a rupee on travel.</p>
+{book_btn}</div>
+<main><h2 style="font-size:20px;margin:18px 0 8px">Available RERA-Registered Projects</h2><div id="projects" class="grid">{cards}</div>
+{fun}
+<div id="about">{body}</div>
+</main>
+<footer>© 2027 {sec.esc(tenant['name'])} · MahaRERA registered · Consent-first contact (DPDP 2023) · No spam, opt out anytime</footer>
+</body></html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     # No product/version banner: `Server: RealtorEstates/1.0 Python/3.13.18`
     # tells an attacker exactly which runtime to aim at (SEN-006). The header is
@@ -485,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
                         "main{max-width:540px;margin:24px auto;background:#fff;border:1px solid #dde1e7;border-radius:14px;padding:24px}"
                         "a{color:#0f6b52;font-weight:600}</style></head><body><main>"
                         f"<h1>{sec.esc(title_txt)}</h1><p>{sec.esc(msg_txt)}</p>"
-                        "<p><a href=\"/site\">Return to project listings</a></p></main></body></html>"
+                        "<p>You can close this page.</p></main></body></html>"
                     )
                     return self._html(status, html_resp)
                 # Only the two routes that *issue* a session may set the session
@@ -523,8 +584,15 @@ class Handler(BaseHTTPRequestHandler):
                         _record_funnel_view(STORE, f, self.client_ip())
                 return self._html(status, html)
 
-            if path == "/site":
-                return self._html(200, self._public_site())
+            if path == "/site" or path.startswith("/site/"):
+                # Per-workspace public site (ux/site-isolation): keyed by workspace id.
+                # The bare /site and any unknown id return a generic page, never another
+                # workspace's content.
+                tid = path[len("/site/"):].strip("/") if path.startswith("/site/") else ""
+                tenant = STORE.get("tenants", tid, tid) if re.fullmatch(r"[A-Za-z0-9_]{1,80}", tid or "") else None
+                if not tenant:
+                    return self._html(404, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Site not found</title></head><body><h1>Site not found</h1><p>This website address is not available.</p></body></html>")
+                return self._html(200, render_public_site(STORE, tenant))
 
             return self._static(path, head_only)
 
@@ -604,57 +672,7 @@ class Handler(BaseHTTPRequestHandler):
             except BrokenPipeError:
                 pass
 
-    # ---------------- public website ----------------
-    def _public_site(self) -> str:
-        tenant = next((t for t in STORE.db["tenants"] if t.get("slug") == "sunrise"), None)
-        if not tenant:
-            return "<h1>Site not configured</h1>"
-        pages = [p for p in STORE.all("pages", tenant["id"]) if p.get("published")]
-        funnels = [f for f in STORE.all("funnels", tenant["id"]) if f.get("published")]
-        props = [p for p in STORE.all("properties", tenant["id"]) if p.get("status") == "available"][:6]
-        cards = "".join(
-            f"""<article class="card"><h3>{sec.esc(p['title'])}</h3>
-            <p class="meta">{sec.esc(p['type'])} · {sec.esc(p['locality'])}, {sec.esc(p['city'])} · {p['size_sqft']} sqft</p>
-            <p class="price">₹{p['price']/100000:.1f} L</p>
-            <p class="meta">RERA: {sec.esc(p.get('rera') or '—')} · {len(p.get('docs', []))} documents on file</p></article>"""
-            for p in props
-        )
-        fun = "".join(f'<a class="cta-link" href="/f/{sec.esc(f["slug"])}">{sec.esc(f["name"])} →</a>' for f in funnels)
-        body = "".join(f"<section><h2>{sec.esc(p['title'])}</h2><p>{sec.esc(p['body'])}</p></section>" for p in pages)
-        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{sec.esc(tenant['name'])} — clear-title land & plotted layouts</title>
-<meta name="description" content="RERA-registered plots, villas and land in Maharashtra. Documents before the price sheet.">
-<style>
-:root{{--ink:#0e1420;--muted:#5a6472;--brand:#0f6b52;--line:#e3e7ec;--bg:#f7f8fa}}
-*{{box-sizing:border-box}}body{{margin:0;font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);background:var(--bg)}}
-header{{background:#fff;border-bottom:1px solid var(--line);padding:14px 22px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0}}
-.brand{{font-weight:800;letter-spacing:-.02em}}.nav a{{color:var(--muted);text-decoration:none;margin-left:18px;font-size:14px}}
-.hero{{padding:56px 22px 32px;max-width:1080px;margin:0 auto}}
-.hero h1{{font-size:clamp(30px,5vw,52px);line-height:1.06;letter-spacing:-.03em;margin:0 0 14px;max-width:16ch}}
-.hero p{{color:var(--muted);font-size:19px;max-width:52ch}}
-.btn{{display:inline-block;background:var(--brand);color:#fff;padding:13px 20px;border-radius:11px;text-decoration:none;font-weight:650;margin-top:10px}}
-main{{max-width:1080px;margin:0 auto;padding:0 22px 80px}}
-.grid{{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));margin:18px 0}}
-.card{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px}}
-.card h3{{margin:0 0 4px;font-size:16px}}.meta{{color:var(--muted);font-size:13px;margin:2px 0}}
-.price{{font-weight:750;font-size:20px;margin:8px 0}}
-section{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;margin:14px 0}}
-h2{{font-size:20px;margin:0 0 8px;letter-spacing:-.01em}}
-.cta-link{{display:block;background:#e7f2ee;color:#0f4a38;padding:14px;border-radius:12px;text-decoration:none;font-weight:650;margin:10px 0}}
-footer{{border-top:1px solid var(--line);padding:22px;color:var(--muted);font-size:13px;text-align:center;background:#fff}}
-</style></head><body>
-<header><div class="brand">{sec.esc(tenant['name'])}</div>
-<nav class="nav"><a href="/site">Home</a><a href="#projects">Projects</a><a href="#about">About</a><a href="/f/nanded-plots">Book a visit</a></nav></header>
-<div class="hero"><h1>Clear-title land, documents before the price sheet.</h1>
-<p>RERA-registered plotted layouts, villas and land parcels across Maharashtra. Every enquiry gets the 7/12, NA order, sanctioned layout and encumbrance status before you spend a rupee on travel.</p>
-<a class="btn" href="/f/nanded-plots">Book a free site visit</a></div>
-<main><h2 style="font-size:20px;margin:18px 0 8px">Available RERA-Registered Projects</h2><div id="projects" class="grid">{cards}</div>
-{fun}
-<div id="about">{body}</div>
-</main>
-<footer>© 2027 {sec.esc(tenant['name'])} · MahaRERA registered · Consent-first contact (DPDP 2023) · No spam, opt out anytime</footer>
-</body></html>"""
+    # ---------------- public website: see render_public_site() ----------------
 
     # ---------------- SSE ----------------
     @staticmethod
