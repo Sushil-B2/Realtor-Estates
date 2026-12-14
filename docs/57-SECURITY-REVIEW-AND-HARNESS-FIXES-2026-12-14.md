@@ -112,3 +112,16 @@ python3 -m pip_audit -r requirements.txt
 
 Run redline and sentinel only against a local instance you own. Restart the instance before
 each run: the login limiter is per IP, and a run's own logins can trip it.
+
+## 7. Decisions on the open items (2026-12-14)
+
+The owner asked for the best decision on the three open items. No application code changes.
+
+| Item | Decision | Reason |
+|---|---|---|
+| R7 demo login | **Keep the demo login visible.** Do not reset or rotate the production demo passwords. | The owner's standing instruction is that the demo login stays visible until final completion. Resetting the demo password would break that login, and it is a production change that needs explicit approval. Condition: the demo accounts must see only seeded demo data. Confirm this on production (read-only, by the owner) before launch. |
+| R1 reset-mail timing | **Accept for now; no outbox built.** | The leak is small (about the SMTP round trip), limited by the per-address reset limit, and the fix needs a worker that does not exist on the Vercel runtime. Revisit when a durable mail queue exists for another reason. |
+| R2 sign-up reveals existing emails | **Keep.** | Users need a clear message, and the email-verification flow depends on it. |
+| R3 locked account visible before the password check | **Keep.** | Sign-up already reveals whether an email has an account (R2), so hiding the lock adds no protection. It would only confuse a real user who is locked out. |
+
+Still open, not decided here: R5 (password floor, to revisit when demo accounts are retired), R6 (voice-webhook placeholder guard, needs the configured value checked by name only), R8 (stale preview processes in the sandbox).
