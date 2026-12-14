@@ -78,7 +78,7 @@ def test_link_is_single_use(tmp_path, sender):
     assert _confirm(store, token)["ok"] is True
     with pytest.raises(api.ApiError) as exc:
         _confirm(store, token)
-    assert exc.value.code == "RESET_LINK_USED"
+    assert exc.value.code == "RESET_LINK_INVALID"
 
 
 def test_new_request_replaces_older_link(tmp_path, sender):
@@ -274,3 +274,11 @@ def test_not_sent_when_no_provider_is_connected(demo, monkeypatch):
     owner = _demo_login(demo, "owner@realtorestates.app")
     st, body, _ = _send_reset(demo, owner, _uid(demo, "agent@realtorestates.app"))
     assert st == 200 and body["delivery"] == "not_sent"
+
+
+def test_made_up_or_cut_short_link_says_so(tmp_path, sender):
+    store = Store(str(tmp_path / "s.json"))
+    with pytest.raises(api.ApiError) as exc:
+        _confirm(store, "invalid-token-test")
+    assert exc.value.code == "RESET_LINK_INVALID"
+    assert "cut short" in exc.value.message and "newest email" in exc.value.message

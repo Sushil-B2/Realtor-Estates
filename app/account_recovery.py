@@ -29,8 +29,9 @@ MSG = {
                  "Ask the Super Admin to connect one, then request the link again."),
     "bad_email": "Type the email you use to sign in, for example you@yourcompany.in.",
     "expired": "This reset link has expired. Request a new one from the sign-in help page.",
-    "used": ("This reset link was already used, or a newer link replaced it. "
-             "Request a new one from the sign-in help page."),
+    "invalid": ("This reset link is not valid. It may have been used, replaced by a newer link, "
+                "or cut short when it was copied. Open the newest email, or request a new reset "
+                "link from the sign-in help page."),
     "short": "Use at least 15 characters. A sentence you can remember works well.",
     "code_needed": "Enter the 6-digit code from your authenticator app, or a recovery code.",
     "code_wrong": "That authenticator code is not right. Check the code in your app and try again.",

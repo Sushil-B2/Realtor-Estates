@@ -1381,7 +1381,7 @@ async function authRecoverSubmit(form, kind) {
       recoverMsg(form, 'password', err.message);
     } else if (code === 'RESET_CODE_REQUIRED' || code === 'RESET_CODE_WRONG' || code === 'MFA_CODE_INVALID') {
       recoverMsg(form, 'code', err.message);
-    } else if (code === 'RESET_LINK_USED' || code === 'RESET_LINK_EXPIRED') {
+    } else if (code === 'RESET_LINK_INVALID' || code === 'RESET_LINK_EXPIRED') {
       recoverSummary(form, err.message + ' Use "Request a new reset link" below.');
     } else if (status === 429 || status === 423) {
       recoverSummary(form, err.message || 'Too many attempts. Wait a few minutes, then try again.');

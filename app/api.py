@@ -1053,7 +1053,7 @@ def auth_recover_confirm(ctx: Ctx) -> dict:
     token = sec.clean(ctx.body.get("token", "") or "", 200)
     u = rec_mod.find_user_by_token(ctx.store.db["users"], token)
     if not u:
-        raise ApiError(400, "RESET_LINK_USED", rec_mod.MSG["used"])
+        raise ApiError(400, "RESET_LINK_INVALID", rec_mod.MSG["invalid"])
     r = u.get("reset") or {}
     if int(r.get("exp") or 0) < now():
         raise ApiError(400, "RESET_LINK_EXPIRED", rec_mod.MSG["expired"])
