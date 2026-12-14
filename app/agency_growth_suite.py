@@ -231,76 +231,16 @@ def list_subaccounts(store: Store, parent_tid: str) -> list[dict[str, Any]]:
 
 
 def apply_snapshot_to_subaccount(store: Store, parent_tid: str, body: dict[str, Any]) -> dict[str, Any]:
-    sub_tid = str(body.get("subaccount_tenant_id") or "").strip()
-    child = next((t for t in store.db["tenants"] if t["id"] == sub_tid), None)
-    if not child or child.get("parent_agency_tenant_id") != parent_tid:
-        raise AgencyGrowthError(
-            403,
-            "SUBACCOUNT_TENANT_MISMATCH",
-            "Target workspace is not a child sub-account of this agency.",
-        )
-    include_funnels = bool(body.get("include_funnels", True))
-    include_workflows = bool(body.get("include_workflows", True))
-    now = int(time.time())
-    cloned_funnels = 0
-    cloned_workflows = 0
+    """Retired (user decision, 2026-11-17).
 
-    if include_funnels:
-        for f in store.all("funnels", parent_tid)[:10]:
-            new_fid = nid("fn")
-            base_slug = re.sub(r"[^a-z0-9-]+", "-", str(f.get("slug") or "project").lower()).strip("-")[:24]
-            store.insert("funnels", sub_tid, {
-                "id": new_fid,
-                "tenant_id": sub_tid,
-                "name": str(f.get("name") or "Project Funnel"),
-                "slug": f"{base_slug}-{sub_tid[-4:]}-{cloned_funnels + 1}",
-                "headline": str(f.get("headline") or "Clear-Title RERA Project"),
-                "sub": str(f.get("sub") or ""),
-                "cta": str(f.get("cta") or "Book Site Visit"),
-                "sections": [
-                    {"title": str(s.get("title") or ""), "body": str(s.get("body") or "")}
-                    for s in (f.get("sections") or [])
-                    if isinstance(s, dict)
-                ],
-                "blocks": [dict(b) for b in (f.get("blocks") or []) if isinstance(b, dict)],
-                "published": False,  # Sub-account explicitly publishes after reviewing local RERA number
-                "views": 0,
-                "leads": 0,
-                "cloned_from_snapshot": parent_tid,
-                "created_at": now,
-            })
-            cloned_funnels += 1
-
-    if include_workflows:
-        for w in store.all("automations", parent_tid)[:15]:
-            store.insert("automations", sub_tid, {
-                "id": nid("aut"),
-                "tenant_id": sub_tid,
-                "name": str(w.get("name") or "Playbook"),
-                "trigger": str(w.get("trigger") or "lead.created"),
-                "steps": [dict(s) if isinstance(s, dict) else {"type": "note", "text": str(s)} for s in (w.get("steps") or [])],
-                "dag": dict(w["dag"]) if isinstance(w.get("dag"), dict) else None,
-                "compliance_gate": list(w.get("compliance_gate") or ["consent", "quiet hours", "frequency cap"]),
-                "enabled": False,
-                "runs": 0,
-                "cloned_from_snapshot": parent_tid,
-                "updated_at": now,
-            })
-            cloned_workflows += 1
-
-    with store.lock:
-        child["snapshots_applied"] = int(child.get("snapshots_applied") or 0) + 1
-        store._pg_put("tenants", sub_tid, child)
-        store.save()
-
-    return {
-        "ok": True,
-        "subaccount_tenant_id": sub_tid,
-        "cloned_funnels": cloned_funnels,
-        "cloned_workflows": cloned_workflows,
-        "pii_copied": 0,
-        "secrets_copied": 0,
-    }
+    No funnel, form, website, workflow, or automation is copied between workspaces, including
+    agency sub-accounts. Each workspace builds and keeps its own. Nothing is written here.
+    """
+    raise AgencyGrowthError(
+        410,
+        "SNAPSHOT_COPY_RETIRED",
+        "Copying funnels or automations between workspaces is turned off. Each workspace builds its own funnels, forms, and automations.",
+    )
 
 
 def compute_agency_rebilling(store: Store, parent_tid: str) -> dict[str, Any]:

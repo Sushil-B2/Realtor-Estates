@@ -75,20 +75,24 @@ def test_white_label_dns_verification_subaccounts_pii_free_snapshot_and_rebillin
     child_tid = sub_doc["subaccount"]["tenant_id"]
     assert child_tid != tid
 
+    # User decision (2026-11-17): no copying of funnels or automations between workspaces.
+    # The apply endpoint is retired: it refuses (410) and copies nothing, to the sub-account
+    # or to any other workspace.
     st_snap, snap_doc, _ = api.handle(
         store, "POST", "/api/v1/agency/snapshots/apply", {},
         {"subaccount_tenant_id": child_tid}, hdr, "127.0.0.1", None,
     )
-    assert st_snap == 200 and snap_doc["pii_copied"] == 0
-    assert snap_doc["cloned_funnels"] >= 1 and snap_doc["cloned_workflows"] >= 1
+    assert st_snap == 410 and snap_doc["error"]["code"] == "SNAPSHOT_COPY_RETIRED"
+    assert store.all("funnels", child_tid) == []
+    assert store.all("automations", child_tid) == []
     assert len(store.all("contacts", child_tid)) == 0
 
-    # Cross-tenant snapshot application to an unrelated workspace MUST fail closed (403)
     other_tid = store.db["tenants"][1]["id"]
     assert api.handle(
         store, "POST", "/api/v1/agency/snapshots/apply", {},
         {"subaccount_tenant_id": other_tid}, hdr, "127.0.0.1", None,
-    )[0] == 403
+    )[0] == 410
+    assert store.all("funnels", other_tid) == []
 
     # Rebilling rollup computes 30% markup & 18% GST
     st_reb, reb_doc, _ = api.handle(store, "GET", "/api/v1/agency/rebilling", {}, {}, hdr, "127.0.0.1", None)
