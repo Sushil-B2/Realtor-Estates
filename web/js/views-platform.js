@@ -1415,7 +1415,7 @@ RE.views.owner = async () => {
             <td>${u.role === 'channel_partner' ? '—' : `<select class="input" style="min-width:120px;padding:6px 8px;font-size:13px" data-act="change-department" data-id="${esc(u.id)}" aria-label="Department for ${esc(u.name)}">${u.department ? '' : '<option value="" disabled selected>Not set</option>'}${DEPARTMENT_OPTIONS.map(([id, label]) => `<option value="${id}" ${id === u.department ? 'selected' : ''}>${label}</option>`).join('')}</select>`}</td>
             <td>${u.mfa_enabled ? '<span class="chip green xs">on</span>' : '<span class="chip amber xs">off</span>'}</td>
             <td class="small muted">${timeAgo(u.last_login)}</td>
-            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
+            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}${u.role === 'channel_partner' || u.id === (RE.state.me && RE.state.me.user && RE.state.me.user.id) ? '' : `<button class="btn sm ghost" data-act="send-member-reset" data-id="${esc(u.id)}" data-name="${esc(u.name)}">Send reset link</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
         </table></div>
       </div>
 
@@ -2467,3 +2467,17 @@ RE.actions['enterprise-otel-sso-studio'] = async () => {
 
 
 RE.actions['security-diagnostics'] = async () => { RE.state.securityDiagnostics = true; await route({ force: true }); };
+
+RE.actions['send-member-reset'] = async (el) => {
+  const name = el.dataset.name || 'this team member';
+  if (!window.confirm(`Send a password reset link to ${name}'s email? Only ${name} can open it. You will not see the link.`)) return;
+  el.disabled = true;
+  try {
+    const res = await api(`/api/v1/tenant/users/${encodeURIComponent(el.dataset.id)}/send-reset`, { method: 'POST', body: {}, silent: true });
+    toast(res.message, res.delivery === 'sent' ? 'ok' : '');
+  } catch (err) {
+    toast((err && err.message) || 'We could not send the reset link. Try again in a few minutes.', '');
+  } finally {
+    el.disabled = false;
+  }
+};

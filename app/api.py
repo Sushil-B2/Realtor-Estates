@@ -1768,6 +1768,53 @@ def tenant_permissions_save(ctx: Ctx) -> dict:
                                   for r in perm_mod.ROLES}}
 
 
+@route("POST", r"/api/v1/tenant/users/(?P<uid>[\w]+)/send-reset", min_role="manager", bucket="auth")
+def tenant_user_send_reset(ctx: Ctx) -> dict:
+    """Owner or manager: email a reset link to a team member's own address.
+
+    The member receives the link; the sender never sees it. Managers may reset agents
+    and viewers only. Owners may reset anyone except themselves (self-service is the
+    sign-in help page). The member's password is never shown to anyone.
+    """
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    ctx.require("manage_users")
+    uid = ctx.params["uid"]
+    if uid == ctx.user.get("id"):
+        raise ApiError(422, "USE_SELF_SERVICE",
+                       "To reset your own password, use Need help signing in? on the sign-in page.")
+    target = ctx.store.get("users", ctx.tid, uid)
+    if not target:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    if target.get("role") in ("owner", "manager") and ctx.role != "owner":
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can send a reset link to an owner or a manager.")
+    if not target.get("active", True):
+        raise ApiError(422, "RESET_ACCOUNT_INACTIVE",
+                       "This account is deactivated. Reactivate it first, then send the reset link.")
+    if not target.get("password_hash"):
+        raise ApiError(422, "RESET_NOT_AVAILABLE",
+                       "This member signs in with single sign-on, so there is no password to reset.")
+    ready, _why = mail_mod.configured()
+    base_url = cfg.get("APP_PUBLIC_URL", "")
+    if not ready or not base_url:
+        return {"ok": True, "delivery": "not_sent", "message": rec_mod.MSG["not_sent"]}
+    token = rec_mod.new_token()
+    ctx.store.update("users", ctx.tid, uid, {"reset": {"h": rec_mod.token_hash(token),
+                                                       "exp": now() + rec_mod.TOKEN_TTL_SECONDS,
+                                                       "used_at": 0}})
+    result = mail_mod.send(target["email"], rec_mod.EMAIL_SUBJECT,
+                           rec_mod.email_text(rec_mod.link_for(base_url, token)))
+    ctx.store.audit(ctx.tid, ctx.user.get("email", ""), "auth.reset_sent_by_admin", uid,
+                    {"by": ctx.user.get("id", ""), "by_role": ctx.role, "delivery": result["status"],
+                     "ip": ctx.client_ip})
+    masked = _mask_email(target["email"])
+    if result["status"] != "sent":
+        raise ApiError(502, "RESET_SEND_FAILED",
+                       f"We could not send the email to {masked}. Check the email settings, then try again.")
+    return {"ok": True, "delivery": "sent",
+            "message": f"Reset link sent to {masked}. Only that person can open it. You will not see the link."}
+
+
 @route("PATCH", r"/api/v1/tenant/users/(?P<uid>[\w]+)")
 def tenant_user_patch(ctx: Ctx) -> dict:
     uid = ctx.params["uid"]

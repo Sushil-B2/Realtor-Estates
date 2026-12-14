@@ -1225,7 +1225,7 @@ function renderAuth(mode = 'login') {
           <div class="form-summary" id="auth-summary" role="alert" hidden></div>
           <button class="btn primary block" type="submit">${login ? 'Sign in' : 'Create my account'}</button>
         </form>
-        ${login ? '<p style="margin:12px 0 0"><button type="button" class="btn ghost" data-act="auth-mode" data-mode="help">Need help signing in?</button></p>' : ''}
+        ${login ? '<button type="button" class="btn block" style="margin-top:12px" data-act="auth-mode" data-mode="help">Need help signing in?</button>' : ''}
         ${login ? `<div class="demo-creds">
           <div class="demo-title">Try the demo as</div>
           <div class="role-grid">

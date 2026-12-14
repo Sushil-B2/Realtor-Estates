@@ -192,3 +192,85 @@ def test_token_hash_is_stored_not_the_token(tmp_path, sender):
     stored = next(u for u in store.db["users"] if u["email"] == "owner-j@example.invalid")["reset"]
     assert stored["h"] == rec.token_hash(token)
     assert token not in repr(store.db["users"])
+
+
+# ---------- owner or manager sends a reset link to a member's own address ----------
+
+from app import security as sec  # noqa: E402
+
+
+def _demo_login(store, email):
+    st, body, _ = api.handle(store, "POST", "/api/v1/auth/login", {},
+                             {"email": email, "password": "Demo@12345!"}, {}, "127.0.0.1", None)
+    assert st == 200, body
+    return body["token"]
+
+
+def _send_reset(store, token, uid):
+    headers = {"authorization": f"Bearer {token}", "x-csrf-token": sec.csrf_token(token)}
+    return api.handle(store, "POST", f"/api/v1/tenant/users/{uid}/send-reset", {}, {},
+                      headers, "127.0.0.1", token)
+
+
+def _uid(store, email):
+    return next(u["id"] for u in store.db["users"] if u["email"] == email)
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch, sender):
+    monkeypatch.setenv("RE_DB", "json")
+    return Store(str(tmp_path / "demo.json"))
+
+
+def test_owner_sends_reset_to_agent_and_never_sees_the_link(demo, sender):
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    agent_uid = _uid(demo, "agent@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, agent_uid)
+    assert st == 200, body
+    assert body["delivery"] == "sent"
+    assert "agent@realtorestates.app" not in body["message"]  # masked
+    assert "#/reset?t=" not in repr(body)                     # the link never reaches the sender
+    assert [to for to, _s, _t in sender] == ["agent@realtorestates.app"]
+    assert any(e.get("action") == "auth.reset_sent_by_admin" for e in demo.db.get("audit", []))
+
+
+def test_manager_cannot_reset_an_owner_or_another_manager(demo, sender):
+    manager = _demo_login(demo, "manager@realtorestates.app")
+    st, body, _ = _send_reset(demo, manager, _uid(demo, "owner@realtorestates.app"))
+    assert st == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert sender == []
+
+
+def test_manager_can_reset_an_agent(demo, sender):
+    manager = _demo_login(demo, "manager@realtorestates.app")
+    st, body, _ = _send_reset(demo, manager, _uid(demo, "agent@realtorestates.app"))
+    assert st == 200 and body["delivery"] == "sent"
+
+
+def test_nobody_resets_their_own_password_through_the_team_route(demo, sender):
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, _uid(demo, "owner@realtorestates.app"))
+    assert st == 422 and body["error"]["code"] == "USE_SELF_SERVICE"
+    assert sender == []
+
+
+def test_agent_has_no_access_to_the_team_route(demo, sender):
+    agent = _demo_login(demo, "agent@realtorestates.app")
+    st, body, _ = _send_reset(demo, agent, _uid(demo, "viewer@realtorestates.app"))
+    assert st in (403,)
+    assert sender == []
+
+
+def test_unknown_member_is_not_found_in_this_workspace(demo, sender):
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, "u_does_not_exist")
+    assert st == 404 and body["error"]["code"] == "NOT_FOUND"
+    assert sender == []
+
+
+def test_not_sent_when_no_provider_is_connected(demo, monkeypatch):
+    monkeypatch.setattr(email_sender, "configured", lambda: (False, "not set"))
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.invalid")
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, _uid(demo, "agent@realtorestates.app"))
+    assert st == 200 and body["delivery"] == "not_sent"
