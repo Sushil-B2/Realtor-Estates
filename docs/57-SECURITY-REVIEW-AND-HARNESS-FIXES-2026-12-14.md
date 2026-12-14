@@ -125,3 +125,19 @@ The owner asked for the best decision on the three open items. No application co
 | R3 locked account visible before the password check | **Keep.** | Sign-up already reveals whether an email has an account (R2), so hiding the lock adds no protection. It would only confuse a real user who is locked out. |
 
 Still open, not decided here: R5 (password floor, to revisit when demo accounts are retired), R6 (voice-webhook placeholder guard, needs the configured value checked by name only), R8 (stale preview processes in the sandbox).
+
+## 8. Per-workspace visibility audit (2026-12-14)
+
+Owner decision on partners and brokers: **assigned workspaces only.** A partner or broker sees nothing from a workspace they are not assigned to, and that includes property availability (available or sold out).
+
+Findings (first pass, read-only):
+
+- **There is no broker role.** Partners and brokers are the same `channel_partner` role, reachable only under `/api/v1/cp/*`. A partner account belongs to one workspace (`tenant_id`). No account can be assigned to two workspaces, so "assigned workspaces" maps to one workspace today. The decision therefore matches current behaviour: partners see only their own workspace's stock (`cp_inventory`, `cp_inventory_item` read with `ctx.tid`).
+- **No cross-workspace listing exists.** The public site renders only that workspace's properties, pages and funnels (`render_public_site`). Partner inventory and the public buyer portal are scoped to the workspace in the token or path.
+- **One raw scan of all rows:** `_ingest_key_tenant` iterates `ingest_keys` to match a presented key by a constant-time compare, then resolves the tenant from that key. It returns only the tenant the key belongs to. Accepted.
+- **Workspace IDs taken from the request** (public funnel path, payment-gateway webhook paths, SSO start body) are each checked against that workspace's own records before any data is read. Sub-account access requires a Super Admin and the parent workspace.
+- **Existing tests pass:** `test_tenant_data_separation.py`, `test_public_site_isolation.py`, `test_workspace_visibility.py`, `test_workspace_visibility_api.py` and the partner tests, 65 passed.
+
+Not yet covered by this pass: a full route-by-route sweep of every handler against a second workspace, and the AI and ads modules reading across workspaces. Both are queued as the next audit step.
+
+Action needed: none in code for the partner decision. If multi-workspace partner accounts are wanted later, that is a new feature and needs its own design and review.
