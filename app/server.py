@@ -626,14 +626,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------- static ----------------
     def _static(self, path: str, head_only: bool) -> None:
-        # Imported marketing SPA is isolated below /website; CRM routes stay intact.
-        if path in ("/website", "/website/") or (
-            path.startswith("/website/") and (
-                path.rstrip("/").removeprefix("/website/") in ("privacy-policy", "terms-and-conditions")
-                or re.fullmatch(r"/website/projects/[a-z0-9-]+(?:/thank-you)?/?", path)
-            )
-        ):
-            path = "/website/index.html"
+        # The imported 3D website was removed (2026-12-14). Nothing is served under /website.
         if path in ("/", ""):
             path = "/index.html"
         safe = posixpath.normpath(path).lstrip("/")

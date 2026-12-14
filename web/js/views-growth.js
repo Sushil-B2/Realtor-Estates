@@ -577,21 +577,25 @@ RE.actions['generate-saas-invoice'] = async () => {
 
 
 function marketingWebsiteSelector(funnels) {
+  // Each workspace sees only its own website. There is no shared or imported
+  // site option: the link is built from this session's workspace id, and the
+  // server renders only that workspace's pages, funnels and properties.
   const published = funnels.filter(f => f.published);
-  const choice = RE.state.websiteDesign || 'standard';
   const chosen = published.find(f => f.slug === RE.state.websiteFunnel) || published[0];
-  const href = choice === 'nagpur' ? '/website/' + (chosen ? '?funnel=' + encodeURIComponent(chosen.slug) : '') : '/site';
-  return `<section class="card card-pad" style="margin-bottom:20px" aria-label="Landing page design selection">
-    <div class="row wrap"><div><h2>Choose your website</h2><p class="muted small" style="margin-top:6px">Pick which website buyers see. Your main site stays as it is.</p></div></div>
-    <div class="grid g-2" style="margin-top:16px"><div class="field"><label for="website-design">Website option</label><select class="input" id="website-design"><option value="standard" ${choice === 'standard' ? 'selected' : ''}>Standard · fast server-rendered site</option><option value="nagpur" ${choice === 'nagpur' ? 'selected' : ''}>Realtor Estates Nagpur · imported 3D website</option></select></div>
+  const tid = (RE.state.me && RE.state.me.tenant && RE.state.me.tenant.id) || '';
+  const siteHref = tid ? '/site/' + encodeURIComponent(tid) : '';
+  return `<section class="card card-pad" style="margin-bottom:20px" aria-label="Your website">
+    <div class="row wrap"><div><h2>Your website</h2><p class="muted small" style="margin-top:6px">Only this workspace's website. Other workspaces cannot see its pages, funnels, leads or listings.</p></div></div>
+    <div class="grid g-2" style="margin-top:16px"><div class="field"><span class="muted xs">Website address</span>${siteHref
+      ? `<a class="btn primary" href="${esc(siteHref)}" target="_blank" rel="noopener">${icon('externalLink')}Open your website</a>`
+      : '<span class="muted small">Sign in to a workspace to see its website.</span>'}</div>
     <div class="field"><label for="website-funnel">Enquiry destination · published CRM funnel</label><select class="input" id="website-funnel" ${published.length ? '' : 'disabled'}>${published.length ? published.map(f => `<option value="${esc(f.slug)}" ${f.slug === chosen?.slug ? 'selected' : ''}>${esc(f.name)}</option>`).join('') : '<option>No published funnel · preview only</option>'}</select></div></div>
-    <div class="row wrap"><a class="btn primary" href="${esc(href)}" target="_blank" rel="noopener">${icon('externalLink')}Open selected website</a><a class="btn" href="https://github.com/Sushil-B2/Realtor-Estates" target="_blank" rel="noopener">Website source</a><span class="muted xs">${chosen ? 'Enquiries use the selected published funnel, consent checks and encrypted CRM storage.' : 'Publish a funnel to enable enquiry capture.'}</span></div>
-    <p class="muted xs" style="margin-top:12px">Check imported prices and legal claims before you publish. Maps need their own key. No keys were copied.</p>
+    <p class="muted xs" style="margin-top:12px">Enquiries use the selected published funnel, consent checks and encrypted CRM storage. Add your own pages, landing pages, funnels and lead forms in this workspace, or connect a third-party site with a website ingest key.</p>
+    <p class="muted xs" style="margin-top:6px">Check prices and legal claims before you publish. Maps need their own key.</p>
   </section>`;
 }
 document.addEventListener('change', event => {
-  if (event.target.id === 'website-design') RE.state.websiteDesign = event.target.value;
-  else if (event.target.id === 'website-funnel') RE.state.websiteFunnel = event.target.value;
+  if (event.target.id === 'website-funnel') RE.state.websiteFunnel = event.target.value;
   else return;
   RE.state.viewCache.clear();
   route({force:true});
