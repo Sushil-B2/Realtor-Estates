@@ -42,9 +42,9 @@ def test_workspace_b_cannot_see_or_open_workspace_a_records(two):
                        {"name": "Alpha Buyer", "phone": "+919800000001", "consent": True})
     assert st in (200, 201), doc
     created["contacts"] = doc.get("contact", doc).get("id")
-    # Pages have no POST route; seeded pages are written straight to the store.
-    tid_a = next(u["tenant_id"] for u in store.db["users"] if u["email"] == "alpha@example.test")
-    store.insert("pages", tid_a, {"title": "Alpha page", "body": "A", "published": True}, prefix="pg")
+    st, doc, _ = _call(store, "POST", "/api/v1/pages", a,
+                       {"title": "Alpha page", "slug": "alpha-page", "body": "A", "published": True})
+    assert st in (200, 201), doc
     st, doc, _ = _call(store, "POST", "/api/v1/properties", a, {
         "title": "Alpha plot", "category": "land", "type": "residential_plot", "locality": "L", "city": "C",
         "area": {"value": 1000, "unit": "sqft"}, "attributes": {"land_use": "Residential Plot"}, "price": 2500000, "status": "available", "rera": "R-1"})

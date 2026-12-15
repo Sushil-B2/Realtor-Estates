@@ -141,3 +141,30 @@ Findings (first pass, read-only):
 Not yet covered by this pass: a full route-by-route sweep of every handler against a second workspace, and the AI and ads modules reading across workspaces. Both are queued as the next audit step.
 
 Action needed: none in code for the partner decision. If multi-workspace partner accounts are wanted later, that is a new feature and needs its own design and review.
+
+## 9. Cross-workspace object matrix (2026-12-14)
+
+Method (OWASP API1:2023, two-account swap, applied to every route in the table):
+
+- Two workspaces, each with an owner. Workspace A's records are seeded in the store, one per collection, each with a unique marker.
+- Every route that takes an object id is called by workspace B with A's id, for each write verb and for GET. Then the same in the other direction (A with B's id).
+- Fail if: the status is 2xx; A's marker appears in B's response; A's record changes; or the server returns 5xx.
+- Every list route (GET, no id) is called by B and must not contain A's marker.
+- Denied writes are checked for side effects: A's records must be byte-identical afterwards.
+
+File: `tests/test_cross_tenant_bola_matrix.py` (2 tests).
+
+Results: 118 id-bearing calls per direction, all refused. No marker in any response, no change to any seeded record, no 5xx on a foreign id.
+
+Test-artefact note: the seeded records are minimal, so the real list handlers sometimes cannot render them (7 list calls returned 5xx). That is caused by the seed, not by isolation. Confirmed separately: workspace B's list does not contain A's record. The matrix counts these 5xx and reports them, so they can't hide.
+
+Coverage gap (not yet tested through the matrix, 9 route families, 20 routes): `agency/subaccounts` (needs an agency and a Super Admin), `automations/dead-letters`, `commerce/mandates`, `compliance/subprocessors`, `demo/proof-tenants`, `exports`, `payment-methods` (stored on the tenant record), `push/subscriptions`, `recordings`. Each needs its own targeted test with the right seed. Until then, those routes rely on the in-code scoping, not on a test.
+
+Other changes in this step:
+- `tests/test_workspace_visibility_api.py`: the stale comment ("Pages have no POST route") is removed. The test now creates the page through `POST /api/v1/pages`.
+- Test count is now 966; README facts block regenerated.
+
+Decisions on the remaining open items (research first, build what is safe to build now):
+- **Ads and social connections, OAuth:** no build yet. Google Ads and Meta require the owner's developer accounts, brand verification and app review (see sources in `MARKETING-CONNECTIONS-PLAN.md`). Building without them would produce fake "connected" states, which the honesty fixes (section 3 of doc 56) forbid.
+- **Neon cleanup:** no action. Decision: take a snapshot of the production root branch first, list branches read-only, and delete only preview branches after the owner names each one. Nothing is deleted without that instruction.
+- **Demo login:** unchanged (section 7).
