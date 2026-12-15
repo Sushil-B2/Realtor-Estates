@@ -1215,10 +1215,10 @@ function renderAuth(mode = 'login') {
             <input class="input" id="email" name="email" type="email" required maxlength="254" autocomplete="username" value="${login ? 'owner@realtorestates.app' : ''}" placeholder="you@yourcompany.in" aria-describedby="email-msg"><div class="field-msg" id="email-msg"></div></div>
           <div class="field"><label for="pw">Password</label>
             <div class="pw-wrap">
-              <input class="input" id="pw" name="password" type="password" required minlength="${login ? 10 : 15}" autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="pw-hint pw-msg pw-caps">
+              <input class="input" id="pw" name="password" type="password" required ${login ? '' : 'minlength="15"'} autocomplete="${login ? 'current-password' : 'new-password'}" value="${login ? 'Demo@12345!' : ''}" aria-describedby="${login ? 'pw-msg pw-caps' : 'pw-rules pw-msg pw-caps'}">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
-            ${login ? '' : '<div class="hint" id="pw-hint">At least 15 characters. Passwords are case-sensitive.</div>'}
+            ${login ? '' : pwChecklistHtml('pw-rules')}
             <div class="field-msg" id="pw-msg"></div>
             <div class="field-msg field-warn" id="pw-caps" hidden>Caps Lock is on. Passwords are case-sensitive.</div>
             ${login ? '<div style="margin-top:4px"><button type="button" class="btn ghost" style="min-height:44px" data-act="auth-mode" data-mode="help">Forgot password?</button></div>' : ''}
@@ -1249,6 +1249,8 @@ function renderAuth(mode = 'login') {
       </div>
     </main>
   </div>`;
+  const signupForm = app.querySelector('form[data-form="signup"]');
+  if (signupForm) pwBind(signupForm, { pwId: 'pw', rulesId: 'pw-rules', getEmail: () => signupForm.querySelector('#email')?.value || '' });
 }
 
 /* ---------------- Sign-up email verification: a 6-digit code ---------------- */
@@ -1411,10 +1413,10 @@ function renderAuthRecovery(mode) {
           <div class="field">
             <label for="rec-pw">New password</label>
             <div class="pw-wrap">
-              <input class="input" id="rec-pw" name="password" type="password" required minlength="15" autocomplete="new-password" aria-describedby="rec-pw-hint rec-pw-msg">
+              <input class="input" id="rec-pw" name="password" type="password" required minlength="15" autocomplete="new-password" aria-describedby="rec-pw-rules rec-pw-msg">
               <button type="button" class="pw-toggle" data-act="toggle-pw" aria-label="Show password">${icon('eye')}</button>
             </div>
-            <div class="hint" id="rec-pw-hint">At least 15 characters. A sentence you can remember works well. Passwords are case-sensitive.</div>
+            ${pwChecklistHtml('rec-pw-rules', { withEmail: false })}
             <div class="field-msg" id="rec-pw-msg" data-msg="password"></div>
           </div>
           <div class="field">
@@ -1430,6 +1432,8 @@ function renderAuthRecovery(mode) {
     </main>
   </div>`;
   if (token) app.querySelector('#rec-pw')?.focus();
+  const recForm = app.querySelector('form[data-form="recover-confirm"]');
+  if (recForm) pwBind(recForm, { pwId: 'rec-pw', rulesId: 'rec-pw-rules', getEmail: () => '' });
 }
 async function authRecoverSubmit(form, kind) {
   const btn = form.querySelector('button[type=submit]');
@@ -1446,7 +1450,12 @@ async function authRecoverSubmit(form, kind) {
   } else {
     const pw = String(fd.get('password') || '');
     const typed = String(fd.get('code') || '').trim();
-    if (pw.length < 15) { recoverMsg(form, 'password', `Use at least 15 characters. You have ${pw.length} so far.`); return; }
+    const unmet = pwUnmet(pw, '');
+    if (unmet.length) {
+      recoverMsg(form, 'password', 'Still needed: ' + unmet.map((r) => PW_RULE_TEXT[r.id].toLowerCase()).join('; ') + '.');
+      form._pwSubmitted = true; if (form._pwPaint) form._pwPaint();
+      return;
+    }
     body = { token: RE.state.resetToken || '', password: pw };
     if (/^\d{6}$/.test(typed)) body.code = typed; else if (typed) body.recovery_code = typed;
   }
@@ -1499,10 +1508,9 @@ function renderAuthMfa() {
         <p class="muted">Signing in as <b>${esc(st.user_hint || '')}</b>. Type the 6-digit code from your authenticator app.</p>
         <form data-form="mfa" style="margin-top:14px">
           <div class="field">
-            <label for="code">${st.recovery ? 'Recovery code' : '6-digit authenticator code'}</label>
-            <input class="input" id="code" name="${st.recovery ? 'recovery_code' : 'code'}" required
-                   autocomplete="one-time-code" inputmode="${st.recovery ? 'text' : 'numeric'}"
-                   ${st.recovery ? 'placeholder="XXXXX-XXXXX"' : 'placeholder="123456" maxlength="6" pattern="[0-9]{6}"'} autofocus>
+            ${st.recovery
+              ? '<label for="code">Recovery code</label><input class="input" id="code" name="recovery_code" required autocomplete="one-time-code" inputmode="text" placeholder="XXXXX-XXXXX" autofocus>'
+              : `<span class="field-label" id="mfa-code-label">6-digit authenticator code</span>${otpHtml('code', '6-digit authenticator code')}`}
           </div>
           <button class="btn primary block" type="submit">Continue</button>
         </form>
@@ -1513,6 +1521,7 @@ function renderAuthMfa() {
       </div>
     </main>
   </div>`;
+  if (!st.recovery) { otpBind(app); app.querySelector('[data-otp-box="0"]')?.focus(); }
 }
 
 async function renderPublicBuyerPortal(passId) {
@@ -1900,6 +1909,11 @@ document.addEventListener('submit', async (e) => {
 
   if (kind === 'mfa') {
     const btn = form.querySelector('button[type=submit]');
+    if (!RE.state.mfa.recovery && !/^\d{6}$/.test(String(payload.code || ''))) {
+      toast('Type all six digits from your app.', 'err');
+      form.querySelector('[data-otp-box="0"]')?.focus();
+      return;
+    }
     if (btn) { btn.disabled = true; btn.innerHTML = `${icon('loader', 'spin')}<span>Verifying…</span>`; }
     try {
       const res = await api('/api/v1/auth/login/mfa',
@@ -1914,7 +1928,8 @@ document.addEventListener('submit', async (e) => {
     } catch (err) {
       toast(err.message, 'err');
       if (btn) { btn.disabled = false; btn.textContent = 'Continue'; }
-      form.querySelector('input')?.select?.();
+      if (RE.state.mfa && !RE.state.mfa.recovery) otpClear(form);
+      else form.querySelector('input')?.select?.();
     }
     return;
   }
@@ -2128,7 +2143,13 @@ function authValidate(kind, payload, form) {
   if (kind === 'signup') {
     if (!String(payload.org_name || '').trim()) { authSetFieldMsg(form, 'org_name', 'Type your business name. Buyers will see it on your documents.'); ok = false; }
     const pw = String(payload.password || '');
-    if (pw.length < 15) { authSetFieldMsg(form, 'password', `Use at least 15 characters. You have ${pw.length} so far.`); ok = false; }
+    const unmet = pwUnmet(pw, payload.email);
+    if (unmet.length) {
+      authSetFieldMsg(form, 'password', 'Still needed: ' + unmet.map((r) => PW_RULE_TEXT[r.id].toLowerCase()).join('; ') + '.');
+      form._pwSubmitted = true;
+      if (form._pwPaint) form._pwPaint();
+      ok = false;
+    }
   } else if (!payload.password) {
     authSetFieldMsg(form, 'password', 'Type your password. Passwords are case-sensitive.'); ok = false;
   }
@@ -2154,8 +2175,9 @@ function authErrorToUi(form, kind, err) {
     authSetFieldMsg(form, 'email', 'An account with this email already exists. Sign in instead, or use a different work email.');
     authSummary(form, 'This email is already registered. Switch to Sign in to continue, or use another email.');
   } else if (code === 'WEAK_PASSWORD' || status === 422) {
-    authSetFieldMsg(form, 'password', 'Use at least 15 characters. Longer phrases are safer, for example two or three words.');
-    authSummary(form, 'The password is too short. Fix the highlighted field, then try again.');
+    authSetFieldMsg(form, 'password', msg || 'Use at least 15 characters. Longer phrases are safer, for example two or three words.');
+    authSummary(form, 'Your password does not meet the rules. Fix the highlighted field, then try again.');
+    if (form._pwPaint) { form._pwSubmitted = true; form._pwPaint(); }
   } else if (code === 'VALIDATION_FAILED' || status === 400) {
     if (/email/i.test(msg)) authSetFieldMsg(form, 'email', msg + ' Check the spelling, for example you@yourcompany.in.');
     else if (/password/i.test(msg)) authSetFieldMsg(form, 'password', msg);

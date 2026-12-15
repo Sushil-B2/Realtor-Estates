@@ -237,21 +237,97 @@ def sign(secret_name: str, payload: bytes) -> str:
 # --------------------------------------------------------------------------
 # 3. Passwords
 # --------------------------------------------------------------------------
-# NIST SP 800-63B-4: 15 characters for a password used alone. Applies to new
-# accounts at every user-facing entry point. Demo seed accounts keep their
-# existing passwords (the demo login stays until final completion).
+# NIST SP 800-63B-4 section 3.1.1.2 (https://pages.nist.gov/800-63-4/sp800-63b/authenticators/):
+# a password used alone is at least 15 characters; each code point counts as one character;
+# no composition rules; a maximum of at least 64 (we allow 1,024); never truncated; checked
+# against a blocklist, and the user is told why a password was refused.
+# Existing accounts keep their passwords (grandfathered). The rule applies when a password is
+# set: sign-up, reset, a temporary password, a change, and new sub-account or partner logins.
 NEW_PASSWORD_MIN = 15
+PASSWORD_MAX_LEN = 1024
+# Used only for the demo and proof seed accounts (docs/58 §2). Every real account is >= 15.
+LEGACY_SEED_MIN = 8
+
+# Whole-password comparison, lower-cased. Kept short on purpose: the list exists to refuse
+# well-known long passphrases, not to be a breach corpus. The client copy in web/js/core.js
+# (PW_BLOCKLIST) is checked for parity by tests/test_account_password_profile_mfa_ux.py.
+COMMON_PASSWORDS = frozenset({
+    "passwordpassword", "password1234", "password12345", "123456789012345",
+    "1234567890123456", "12345678901234567890", "qwertyuiopasdfg", "qwertyuiop1234",
+    "iloveyouiloveyou", "letmeinletmein", "letmein1234567", "welcomewelcome",
+    "welcome1234567", "abcdefghijklmnop", "correcthorsebatterystaple", "trustno1trustno1",
+    "monkeymonkeymonkey", "changemechangeme", "realestateagent", "realestate1234",
+    "realtorestates1", "propertydealer", "qazwsxedcrfvtgb", "1q2w3e4r5t6y7u8i",
+    "passw0rdpassw0rd", "hello123hello123", "superman12345678", "administrator123",
+})
+
+# Rule ids, in the order the UI lists them. The wording lives in PASSWORD_RULE_TEXT.
+PASSWORD_RULE_TEXT = {
+    "too_short": "At least 15 characters",
+    "too_long": "No more than 1,024 characters",
+    "email": "Not your email address or part of it",
+    "common": "Not a commonly used or leaked password",
+    "repeated": "Not one or two characters repeated",
+}
 
 
-def hash_password(password: str) -> str:
-    if len(password) < 10:
+def password_problems(password: str, email: str = "") -> list[str]:
+    """Return the rule ids this password breaks; an empty list means it is acceptable.
+
+    Length counts code points (Python len), which matches the browser's [...value].length.
+    Email check: the whole address, or a local part of 4+ characters, may not appear in the
+    password (case-insensitive). The client mirrors this exactly.
+    """
+    out: list[str] = []
+    pw = str(password or "")
+    if len(pw) < NEW_PASSWORD_MIN:
+        out.append("too_short")
+    if len(pw) > PASSWORD_MAX_LEN:
+        out.append("too_long")
+    addr = str(email or "").strip().lower()
+    if addr:
+        local = addr.split("@", 1)[0]
+        low = pw.lower()
+        if addr in low or (len(local) >= 4 and local in low):
+            out.append("email")
+    if pw.lower() in COMMON_PASSWORDS:
+        out.append("common")
+    if pw and len(set(pw)) < 3:
+        out.append("repeated")
+    return out
+
+
+def password_message(problems: list[str]) -> str:
+    """One plain sentence for the first problem, naming the rule the user must fix."""
+    if not problems:
+        return ""
+    first = problems[0]
+    if first == "too_short":
+        return f"Password must be at least {NEW_PASSWORD_MIN} characters."
+    if first == "too_long":
+        return f"Password must be no more than {PASSWORD_MAX_LEN:,} characters."
+    if first == "email":
+        return "Password must not contain your email address or the part before the @."
+    if first == "common":
+        return "That password is too common or has been leaked. Choose a longer phrase of your own."
+    return "Password must not be one or two characters repeated. Use a phrase you can remember."
+
+
+def hash_password(password: str, *, legacy_seed: bool = False) -> str:
+    """Hash a password. New hashes must meet NEW_PASSWORD_MIN; only the seed accounts pass legacy_seed."""
+    floor = LEGACY_SEED_MIN if legacy_seed else NEW_PASSWORD_MIN
+    if len(password) < floor:
         raise ValueError("PASSWORD_TOO_SHORT")
+    if len(password) > PASSWORD_MAX_LEN:
+        raise ValueError("PASSWORD_TOO_LONG")
     salt = secrets.token_bytes(16)
     dk = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
     return f"scrypt$32768$8$1${salt.hex()}${dk.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if len(str(password)) > PASSWORD_MAX_LEN:
+        return False  # never truncate: an over-long input is refused, not shortened
     try:
         algo, n, r, p, salt_hex, dk_hex = stored.split("$")
         dk = hashlib.scrypt(
@@ -593,6 +669,8 @@ LIMITER = RateLimiter(
         # attempt budget has to be tighter than the code space, not looser.
         "mfa": (12, 300),
         "mfa_account": (6, 900),
+        # Signed-in password change checks the current password, so it is throttled per account too.
+        "password_change": (6, 900),
         "write": (90, 60),
         "read": (240, 60),
         "ai": (40, 60),

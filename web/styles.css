@@ -1193,3 +1193,56 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
 .input.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 .form-summary { background: color-mix(in srgb, var(--danger) 8%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 0 0 14px; }
 .form-summary[hidden], .field-msg[hidden] { display: none !important; }
+
+/* ---------------- Account UI (docs/58): password checklist, code boxes, set-up steps ---------------- */
+.pw-rules { margin: 8px 0 0; font-size: calc(13.5px * var(--fs)); }
+.pw-rules-title { margin: 0 0 4px; font-weight: 600; color: var(--ink-2); }
+.pw-rules-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.pw-rule { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.pw-rule .pw-mark { width: 18px; height: 18px; display: inline-grid; place-items: center; flex: 0 0 18px; }
+.pw-rule .pw-icon { width: 16px; height: 16px; }
+.pw-rule .pw-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--border-strong); }
+.pw-rule.is-ok { color: var(--emerald); }
+.pw-rule.is-bad { color: var(--danger); font-weight: 600; }
+.pw-rule.is-idle { color: var(--muted); }
+.pw-count { font-weight: 500; color: var(--muted); margin-left: 4px; }
+.pw-summary { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); min-height: 1em; }
+.field-label { display: block; font-weight: 600; margin-bottom: 6px; }
+
+.otp { display: flex; gap: 8px; flex-wrap: wrap; }
+.otp-box { width: 48px; height: 56px; text-align: center; font: 600 24px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.otp-box:focus { outline: 3px solid color-mix(in srgb, var(--emerald) 45%, transparent); outline-offset: 1px; border-color: var(--emerald); }
+@media (max-width: 380px) { .otp-box { width: 42px; height: 50px; } }
+
+.wiz-steps { list-style: none; margin: 0 0 6px; padding: 0; display: flex; gap: 10px; flex-wrap: wrap; font-size: calc(13px * var(--fs)); color: var(--muted); }
+.wiz-steps li { display: flex; align-items: center; gap: 6px; }
+.wiz-steps li.current { color: var(--ink); font-weight: 650; }
+.wiz-steps li.done { color: var(--emerald); }
+.wiz-num { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-strong); display: inline-grid; place-items: center; font-size: 12px; }
+.wiz-num svg { width: 14px; height: 14px; }
+.wiz-steps li.current .wiz-num { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.wiz-steps li.done .wiz-num { border-color: var(--emerald); background: var(--emerald-soft); }
+.wiz-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 4px; }
+.wiz-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.setup-key { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface-2); }
+.setup-key > div:first-child, .setup-key > div:nth-child(2) { flex: 1 1 180px; min-width: 0; }
+.setup-key-text { display: block; font-size: 15px; letter-spacing: 0.08em; word-break: break-all; margin-top: 2px; }
+.code-grid { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.code-grid code { display: block; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: 14px; letter-spacing: 0.04em; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.check-row input { margin-top: 3px; width: 18px; height: 18px; }
+
+.profile-head { display: flex; gap: 14px; align-items: center; min-width: 0; }
+.avatar { width: 56px; height: 56px; flex: 0 0 56px; border-radius: 50%; display: inline-grid; place-items: center;
+  background: var(--emerald-soft); color: var(--emerald); border: 1px solid var(--emerald-border); font-weight: 700; font-size: 18px; }
+.acct-section-title { margin: 18px 0 2px; font-weight: 650; font-size: calc(14px * var(--fs)); color: var(--ink-2); }
+.acct-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 0; border-top: 1px solid var(--border); }
+.acct-row > div { min-width: 0; flex: 1 1 260px; }
+
+/* Server-rendered QR code for the two-step sign-in set-up (docs/58 §6). */
+.qr-wrap { display: grid; justify-items: center; gap: 8px; margin: 10px 0 12px; text-align: center; }
+.qr-wrap figcaption { color: var(--muted); max-width: 40ch; }
+.qr { background: #fff; padding: 6px; border-radius: 12px; border: 1px solid var(--border); line-height: 0; }
+.qr svg { width: 184px; height: 184px; max-width: 100%; display: block; }

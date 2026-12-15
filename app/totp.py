@@ -43,7 +43,7 @@ WINDOW = 1                     # ±1 step
 SECRET_BYTES = 20              # RFC 4226 recommends 160 bits
 RECOVERY_CODES = 10
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no 0/O/1/I
-ISSUER = "Sell.Do"
+ISSUER = "Realtor Estates"
 
 
 class TotpError(ValueError):
@@ -76,8 +76,10 @@ def provisioning_uri(secret: str, account: str, issuer: str = ISSUER) -> str:
     mismatch shows the user two differently-named entries for one account.
     """
     label = quote(f"{issuer}:{account}", safe="")
+    # Key URI format (RFC-style percent-encoding): a space is %20, not "+", because some
+    # authenticator apps read "+" literally and show "Realtor+Estates".
     params = urlencode({"secret": secret, "issuer": issuer, "algorithm": "SHA1",
-                        "digits": DIGITS, "period": STEP_SECONDS})
+                        "digits": DIGITS, "period": STEP_SECONDS}, quote_via=quote)
     return f"otpauth://totp/{label}?{params}"
 
 

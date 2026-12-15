@@ -300,7 +300,7 @@ t1 = next(t["id"] for t in s.db["tenants"] if t["slug"] == "sunrise")
 cp_u = s.insert("users", t1, {
     "name": "CP Tester", "email": "cp-sse@realtorestates.app",
     "email_hash": sec.blind_index("cp-sse@realtorestates.app"),
-    "role": "channel_partner", "password_hash": sec.hash_password("Partner@12345!"),
+    "role": "channel_partner", "password_hash": sec.hash_password("Partner@12345!", legacy_seed=True),
     "active": True, "mfa_enabled": False,
 }, prefix="usr")
 cp_tok, _ = login("cp-sse@realtorestates.app", "Partner@12345!")

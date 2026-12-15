@@ -6,6 +6,7 @@ Partner Attestation (`docs/40`).
 from __future__ import annotations
 
 import datetime
+import hashlib
 import os
 import signal
 import subprocess
@@ -15,6 +16,7 @@ import time
 import pytest
 
 from app import api, automations as autm, compliance as comp_mod, neon, security as sec
+from app import config as cfg
 from app.store import Store
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -160,7 +162,11 @@ def test_s3_consent_withdrawal_propagation_and_erasure_certificate(ctx_env):
     assert imp_body["rejected"][0]["reason"] == "suppressed_by_erasure"
 
 
-def test_s4_chaos_sigkill_worker_dlq_billing_and_s5_attestation(tmp_path, ctx_env):
+def test_s4_chaos_sigkill_worker_dlq_billing_and_s5_attestation(tmp_path, ctx_env, monkeypatch):
+    # The attestation runs REDLINE RT-023, which reads the in-process master key. This test
+    # runs in-process, so pin a test-only 32-byte key here rather than depending on the
+    # developer shell (app.config reads RE_MASTER_KEY once, at import).
+    monkeypatch.setattr(cfg, "MASTER_KEY", hashlib.sha256(b"pytest-only-master-key").digest())
     store, tid, _, hdr = ctx_env
     ist = datetime.timezone(datetime.timedelta(minutes=330))
     t0 = int(datetime.datetime(2026, 11, 17, 12, 0, 0, tzinfo=ist).timestamp())

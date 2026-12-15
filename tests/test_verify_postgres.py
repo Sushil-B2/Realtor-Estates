@@ -116,7 +116,10 @@ def test_a_local_stand_in_reports_itself_as_partial():
         pytest.skip("PGlite is not installed in node_modules")
     out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "verify_postgres.py"),
                           "--local"], cwd=ROOT, capture_output=True, text=True, timeout=900)
-    if out.returncode == 1 and "pg-local exited" in (out.stderr or ""):
+    # Both are start-up resource limits, not findings: PGlite exits when it is OOM-killed,
+    # and it can exceed the 120 s start window on a loaded machine (the full suite does).
+    if out.returncode == 1 and ("pg-local exited" in (out.stderr or "")
+                                or "did not start within" in (out.stderr or "")):
         pytest.skip("PGlite could not start in this environment (it is memory-hungry); "
                     "`--real` covers the same ground with a native binary")
     assert out.returncode == 2, f"a stand-in must report PARTIAL, not {out.returncode}"

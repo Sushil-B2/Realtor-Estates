@@ -350,13 +350,13 @@ def test_scenario_8_and_10_cross_tenant_subaccount_idor_and_oauth_pkce_replay_re
     # Provision isolated child sub-account & login as child sub-account owner
     _, sub_doc, _ = api.handle(
         store, "POST", "/api/v1/agency/subaccounts", {},
-        {"name": "Child Franchise Builder", "admin_email": "child@franchise.in", "admin_password": "ChildPassword@2026!"},
+        {"name": "Child Franchise Builder", "admin_email": "child@franchise.in", "admin_password": "Franchise-Builder-Pass-2026"},
         hdr, "127.0.0.1", None,
     )
     child_tid = sub_doc["subaccount"]["tenant_id"]
     _, child_login, _ = api.handle(
         store, "POST", "/api/v1/auth/login", {},
-        {"email": "child@franchise.in", "password": "ChildPassword@2026!"},
+        {"email": "child@franchise.in", "password": "Franchise-Builder-Pass-2026"},
         {}, "127.0.0.1", None,
     )
     child_hdr = {"authorization": f"Bearer {child_login['token']}"}

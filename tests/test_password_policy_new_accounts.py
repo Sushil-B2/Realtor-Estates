@@ -38,7 +38,7 @@ def test_signup_accepts_fifteen_characters(tmp_path):
 
 
 def test_demo_seed_hash_still_accepts_existing_demo_password():
-    # Demo accounts are seeded with "Demo@12345!" (11 characters). The shared
-    # hasher keeps its floor of 10 so the demo login keeps working.
-    stored = security.hash_password("Demo@12345!")
+    # Demo accounts are seeded with "Demo@12345!" (11 characters). The seed passes
+    # legacy_seed=True; a new account with the same password is refused (docs/58 §2).
+    stored = security.hash_password("Demo@12345!", legacy_seed=True)
     assert security.verify_password("Demo@12345!", stored)

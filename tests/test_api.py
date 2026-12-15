@@ -223,7 +223,10 @@ def test_secrets_endpoint_is_owner_only_and_redacted(owner, viewer):
     status, body, _ = owner.call("GET", "/api/v1/security/secrets")
     assert status == 200
     rep = body["secrets"]
-    assert rep["master_key"]["present"] is True
+    # The report must match the server's real configuration. Whether RE_MASTER_KEY is set
+    # depends on the machine (the server and this process read the same environment), so
+    # assert agreement with the configuration rather than assuming a key is present.
+    assert rep["master_key"]["present"] is (cfg.MASTER_KEY is not None)
     assert len(rep["secrets"]) >= 10
     # every entry reports presence + a one-way fingerprint, never a value
     blob = json.dumps(rep)

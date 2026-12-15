@@ -8,7 +8,7 @@ import pytest
 from app import api, security as sec
 from app.store import Store
 
-PASSWORD = "Honesty-Test-Pass-2026"
+PASSWORD = "Harbour-View-Test-Pass-2026"
 
 
 @pytest.fixture(autouse=True)

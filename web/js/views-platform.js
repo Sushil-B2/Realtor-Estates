@@ -1421,7 +1421,7 @@ RE.views.owner = async () => {
             <td>${u.role === 'channel_partner' ? '—' : `<select class="input" style="min-width:120px;padding:6px 8px;font-size:13px" data-act="change-department" data-id="${esc(u.id)}" aria-label="Department for ${esc(u.name)}">${u.department ? '' : '<option value="" disabled selected>Not set</option>'}${DEPARTMENT_OPTIONS.map(([id, label]) => `<option value="${id}" ${id === u.department ? 'selected' : ''}>${label}</option>`).join('')}</select>`}</td>
             <td>${u.mfa_enabled ? '<span class="chip green xs">on</span>' : '<span class="chip amber xs">off</span>'}</td>
             <td class="small muted">${timeAgo(u.last_login)}</td>
-            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}${u.role === 'channel_partner' || u.id === (RE.state.me && RE.state.me.user && RE.state.me.user.id) ? '' : `<button class="btn sm ghost" data-act="send-member-reset" data-id="${esc(u.id)}" data-name="${esc(u.name)}">Send reset link</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
+            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}${u.role === 'channel_partner' || u.id === (RE.state.me && RE.state.me.user && RE.state.me.user.id) ? '' : `<button class="btn sm ghost" data-act="send-member-reset" data-id="${esc(u.id)}" data-name="${esc(u.name)}">Send reset link</button> <button class="btn sm ghost" data-act="cancel-member-reset" data-id="${esc(u.id)}">Cancel reset link</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
         </table></div>
       </div>
 
@@ -1936,36 +1936,6 @@ RE.actions['stepup-drill'] = async (el) => {
         ` (${parts.length === 2 ? parts[1].slice(0, 8) : 'signed'}…, single use).`, 'ok');
 };
 
-RE.actions['mfa-enrol'] = async () => {
-  try {
-    const res = await api('/api/v1/auth/mfa/enrol', { method: 'POST', body: {} });
-    const codes = (res.recovery_codes || []).map((c) => `<code>${esc(c)}</code>`).join(' ');
-    modal({
-      title: 'Enrol an authenticator',
-      body: `<p class="small">Add this code to an app like Google Authenticator, or paste the link.</p>
-        <div class="card card-pad mono small" style="word-break:break-all;margin:8px 0">${esc(res.secret)}</div>
-        <div class="card card-pad mono xs muted" style="word-break:break-all">${esc(res.otpauth_uri)}</div>
-        <h3 style="margin-top:12px">Recovery codes — shown once</h3>
-        <div class="small mono" style="line-height:1.9">${codes}</div>
-        <p class="xs muted">Print or save these. Each one works only once.</p>
-        <form data-form="mfa-activate" style="margin-top:12px">
-          <div class="field"><label for="code">Code from the app</label>
-            <input class="input" id="code" name="code" required maxlength="6" inputmode="numeric" placeholder="123456"></div>
-          <button class="btn primary" type="submit">Verify and turn on</button>
-        </form>`,
-    });
-  } catch (err) { toast(err.message, 'err'); }
-};
-
-RE.actions['form:mfa-activate'] = async (payload) => {
-  try {
-    await api('/api/v1/auth/mfa/verify', { method: 'POST', body: { code: payload.code } });
-    closeModal();
-    toast('Two-factor is on. The next sign-in will ask for a code.', 'ok');
-    route();
-  } catch (err) { toast(err.message, 'err'); }
-};
-
 RE.actions['mfa-regenerate'] = async () => {
   const password = prompt('Password (regenerating voids the old codes):');
   if (!password) return;
@@ -2012,19 +1982,7 @@ RE.views.settings = async () => {
     <div class="page-head"><div><h1>My account</h1></div></div>
 
     <div class="grid g-2">
-      <section class="card card-pad">
-        <h2>You</h2>
-        <dl class="kv" style="margin-top:12px">
-          <dt>Name</dt><dd>${esc(me.user.name)}</dd>
-          <dt>Email</dt><dd class="mono">${esc(me.user.email)}</dd>
-          <dt>Role</dt><dd>${esc(ROLE_NAMES[role] || role)}</dd>
-          <dt>Business</dt><dd>${esc(me.tenant.name)}</dd>
-          <dt>Two-step sign-in</dt><dd>${me.user.mfa_enrolled
-            ? `<span class="chip green">On</span> <button class="btn sm" data-act="mfa-regenerate">New backup codes</button>`
-            : `<span class="chip amber">Off</span> <button class="btn sm primary" data-act="mfa-enrol">Turn on</button>`}</dd>
-        </dl>
-        ${me.user.mfa_enrolled ? '' : '<p class="muted small" style="margin-top:10px">Two-step sign-in asks for a code from your phone, so nobody can get in with just your password.</p>'}
-      </section>
+      ${accountProfileSectionHtml(me)}
 
       <section class="card card-pad">
         <h2>How the app looks</h2>

@@ -891,7 +891,7 @@ class Store:
                 "name": name,
                 "email": email,
                 "role": role,
-                "password_hash": sec.hash_password(pw),
+                "password_hash": sec.hash_password(pw, legacy_seed=True),
                 "active": True,
                 # "asked to enrol", not "has 2FA": the flag the desk shows is
                 # `mfa_enrolled`, which only a verified code can set (docs/27)

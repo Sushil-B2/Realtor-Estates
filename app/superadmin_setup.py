@@ -61,8 +61,9 @@ def setup(store: Any, body: dict, configured_code: str) -> dict[str, Any]:
         raise SetupRefused(400, "VALIDATION_FAILED", "Enter your business name and your name.")
     if not sec.valid_email(email):
         raise SetupRefused(400, "VALIDATION_FAILED", "Enter a valid work email.")
-    if len(password) < MIN_PASSWORD:
-        raise SetupRefused(422, "WEAK_PASSWORD", f"Password must be at least {MIN_PASSWORD} characters.")
+    problems = sec.password_problems(password, email)
+    if problems:
+        raise SetupRefused(422, "WEAK_PASSWORD", sec.password_message(problems))
     if any(u.get("email") == email for u in store.db["users"]):
         raise SetupRefused(409, "DUPLICATE_ACCOUNT", "That email already has an account.")
 

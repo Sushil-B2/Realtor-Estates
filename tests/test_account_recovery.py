@@ -234,10 +234,43 @@ def test_owner_sends_reset_to_agent_and_never_sees_the_link(demo, sender):
     assert any(e.get("action") == "auth.reset_sent_by_admin" for e in demo.db.get("audit", []))
 
 
-def test_manager_cannot_reset_an_owner_or_another_manager(demo, sender):
+def test_manager_cannot_reset_an_owner(demo, sender):
+    # docs/58 §4: an admin is a manager now; managers may reset any member except an owner.
     manager = _demo_login(demo, "manager@realtorestates.app")
     st, body, _ = _send_reset(demo, manager, _uid(demo, "owner@realtorestates.app"))
     assert st == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert sender == []
+
+
+def _add_user(store, email, role, pw):
+    tid = store.db["tenants"][0]["id"]
+    return store.insert("users", tid, {
+        "name": email.split("@")[0], "email": email, "role": role,
+        "password_hash": sec.hash_password(pw), "active": True,
+        "mfa_enabled": False, "mfa_enrolled": False, "created_at": now(),
+    })
+
+
+def test_manager_cannot_reset_another_manager(demo, sender):
+    # docs/58 §4 (decided 2026-12-15): a manager may not reset a manager.
+    other = _add_user(demo, "second-manager@example.invalid", "manager", "Second-Manager-Pass-1")
+    manager = _demo_login(demo, "manager@realtorestates.app")
+    st, body, _ = _send_reset(demo, manager, other["id"])
+    assert st == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert sender == []
+
+
+def test_owner_can_reset_a_manager(demo, sender):
+    other = _add_user(demo, "second-manager@example.invalid", "manager", "Second-Manager-Pass-1")
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, other["id"])
+    assert st == 200 and body["delivery"] == "sent"
+
+
+def test_owner_cannot_reset_themselves_through_the_team_list(demo, sender):
+    owner = _demo_login(demo, "owner@realtorestates.app")
+    st, body, _ = _send_reset(demo, owner, _uid(demo, "owner@realtorestates.app"))
+    assert st == 422 and body["error"]["code"] == "USE_SELF_SERVICE"
     assert sender == []
 
 

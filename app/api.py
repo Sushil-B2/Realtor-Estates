@@ -44,6 +44,7 @@ from . import ingest as ing
 from . import media as md
 from . import proofing as pf
 from . import totp as totpmod
+from . import qr as qr_mod
 from . import sessions as sess
 from . import account_recovery as rec_mod
 from . import email_sender as mail_mod
@@ -427,8 +428,7 @@ def auth_signup(ctx: Ctx) -> dict:
     password = str(ctx.body.get("password", ""))
     if not sec.valid_email(email):
         raise ApiError(400, "VALIDATION_FAILED", "Enter a valid work email.")
-    if len(password) < sec.NEW_PASSWORD_MIN:
-        raise ApiError(422, "WEAK_PASSWORD", f"Password must be at least {sec.NEW_PASSWORD_MIN} characters.")
+    _password_gate(password, email)
     if any(u["email"] == email for u in ctx.store.db["users"]):
         raise ApiError(409, "DUPLICATE_ACCOUNT", "That email already has an account.")
     # With an email provider connected, the owner must enter a code sent to that address
@@ -575,6 +575,14 @@ def platform_setup_super_admin(ctx: Ctx) -> dict:
     except sa_setup.SetupRefused as exc:
         raise ApiError(exc.status, exc.code, exc.message)
 
+def _password_gate(password: str, email: str) -> None:
+    """Refuse a new password that breaks the policy (docs/58 §2). Reasons go back as details."""
+    problems = sec.password_problems(password, email)
+    if problems:
+        raise ApiError(422, "WEAK_PASSWORD", sec.password_message(problems),
+                       [{"rule": p, "text": sec.PASSWORD_RULE_TEXT[p]} for p in problems])
+
+
 @route("POST", r"/api/v1/auth/login", public=True, bucket="auth")
 def auth_login(ctx: Ctx) -> dict:
     if neon.auth_mode() == "neon":
@@ -584,7 +592,7 @@ def auth_login(ctx: Ctx) -> dict:
             "Local password sign-in is disabled while RE_AUTH_MODE=neon; authenticate via Neon Auth.",
         )
     email = ctx.body_str("email", 254).lower()
-    password = str(ctx.body.get("password", ""))[:200]
+    password = str(ctx.body.get("password", ""))
     users = [u for u in ctx.store.db["users"] if u["email"] == email]
 
     # Per-account throttle, applied *before* the account lookup so it covers
@@ -1029,7 +1037,7 @@ def auth_step_up(ctx: Ctx) -> dict:
     # A target-scoped action (deleting *this* user) must be confirmed against that
     # record, not held open for any record of the same kind.
     target = sec.clean(ctx.body.get("target", ""), 80)
-    password = str(ctx.body.get("password", ""))[:200]
+    password = str(ctx.body.get("password", ""))
     code = sec.clean(ctx.body.get("code", ""), 20)
     recovery = sec.clean(ctx.body.get("recovery_code", ""), 20)
 
@@ -1164,9 +1172,11 @@ def auth_recover_confirm(ctx: Ctx) -> dict:
     r = u.get("reset") or {}
     if int(r.get("exp") or 0) < now():
         raise ApiError(400, "RESET_LINK_EXPIRED", rec_mod.MSG["expired"])
-    password = str(ctx.body.get("password", ""))[:200]
-    if len(password) < sec.NEW_PASSWORD_MIN:
+    password = str(ctx.body.get("password", ""))
+    problems = sec.password_problems(password, u.get("email", ""))
+    if "too_short" in problems:
         raise ApiError(422, "RESET_PASSWORD_SHORT", rec_mod.MSG["short"])
+    _password_gate(password, u.get("email", ""))
     if u.get("mfa_enrolled") and u.get("mfa_secret"):
         _mfa_check_user(ctx, u, recovery=_body_recovery(ctx))
         recovery = str(ctx.body.get("recovery_code", "") or "")[:20]
@@ -1241,6 +1251,9 @@ def auth_mfa_enrol(ctx: Ctx) -> dict:
     return {
         "secret": secret,
         "otpauth_uri": totpmod.provisioning_uri(secret, ctx.user["email"]),
+        # Server-side SVG of the same URI, so the set-up needs no client library (docs/58 §6).
+        "qr_svg": qr_mod.to_svg(totpmod.provisioning_uri(secret, ctx.user["email"]),
+                                label="QR code for your authenticator app"),
         "recovery_codes": codes,
         "replaced_pending": replaced,
         "warning": ("The previous QR code is now void — only this secret will work."
@@ -1282,7 +1295,7 @@ def auth_mfa_disable(ctx: Ctx) -> dict:
     A stolen session should not be able to remove the thing that protects the
     account next time.
     """
-    password = str(ctx.body.get("password", ""))[:200]
+    password = str(ctx.body.get("password", ""))
     if not sec.verify_password(password, ctx.user["password_hash"]):
         raise ApiError(401, "UNAUTHENTICATED", "Password is incorrect.")
     if not ctx.user.get("mfa_enrolled"):
@@ -1319,7 +1332,7 @@ def auth_mfa_regenerate_recovery(ctx: Ctx) -> dict:
     """
     if not ctx.user.get("mfa_enrolled"):
         raise ApiError(400, "MFA_NOT_ENROLLED", "Enrol an authenticator first.")
-    if not sec.verify_password(str(ctx.body.get("password", ""))[:200], ctx.user["password_hash"]):
+    if not sec.verify_password(str(ctx.body.get("password", "")), ctx.user["password_hash"]):
         raise ApiError(401, "UNAUTHENTICATED", "Password is incorrect.")
     _mfa_check_user(ctx, ctx.user, recovery=_body_recovery(ctx))
     codes = totpmod.new_recovery_codes()
@@ -1530,6 +1543,64 @@ def me_home_layout_save(ctx: Ctx) -> dict:
     return {"home_layout": layout}
 
 
+@route("PATCH", r"/api/v1/auth/me/profile")
+def auth_profile_update(ctx: Ctx) -> dict:
+    """Edit your own name and job title. Email and role are changed by an owner, not here."""
+    name = ctx.body_str("name", 80, required=True)
+    title = ctx.body_str("job_title", 80)
+    uid = ctx.user["id"]
+    ctx.store.update("users", ctx.tid, uid, {"name": name, "job_title": title})
+    ctx.user["name"] = name
+    ctx.user["job_title"] = title
+    ctx.audit("auth.profile_updated", uid, {"fields": ["name", "job_title"]})
+    return {"user": {"id": uid, "name": name, "job_title": title}}
+
+
+@route("POST", r"/api/v1/auth/password/change")
+def auth_password_change(ctx: Ctx) -> dict:
+    """Signed-in password change. Needs the current password; ends the other devices."""
+    if neon.auth_mode() == "neon":
+        raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
+    uid = ctx.user["id"]
+    allowed, _left, retry = sec.LIMITER.check("password_change", sec.sha256_hex(uid)[:32])
+    if not allowed:
+        raise ApiError(429, "RATE_LIMITED", f"Too many attempts. Retry in {retry}s.")
+    current = str(ctx.body.get("current_password", "") or "")
+    new = str(ctx.body.get("new_password", "") or "")
+    if not sec.verify_password(current, ctx.user["password_hash"]):
+        raise ApiError(401, "CURRENT_PASSWORD_WRONG", "Your current password is not right. Check it, then try again.")
+    _password_gate(new, ctx.user.get("email", ""))
+    if sec.verify_password(new, ctx.user["password_hash"]):
+        raise ApiError(422, "PASSWORD_UNCHANGED", "Choose a different password from your current one.")
+    ctx.store.update("users", ctx.tid, uid, {
+        "password_hash": sec.hash_password(new),
+        "failed_attempts": 0,
+        "locked_until": 0,
+    })
+    killed = sess.revoke_all(ctx.store, ctx.tid, uid, "password_changed",
+                             keep_sid=ctx.session.get("id", ""), by=uid)
+    ctx.audit("auth.password_changed", uid, {"other_sessions_ended": killed})
+    return {"ok": True, "other_sessions_ended": killed}
+
+
+@route("POST", r"/api/v1/tenant/users/(?P<uid>[\w]+)/cancel-reset", min_role="manager", bucket="auth")
+def tenant_user_cancel_reset(ctx: Ctx) -> dict:
+    """Owner or manager: cancel a reset link that was sent to a member. Any link already sent stops working."""
+    ctx.require("manage_users")
+    uid = ctx.params["uid"]
+    target = ctx.store.get("users", ctx.tid, uid)
+    if not target:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    _check_reset_scope(ctx, target, "cancel a reset link for")
+    if int((target.get("reset") or {}).get("exp") or 0) < now():
+        return {"ok": True, "cancelled": False, "message": "No reset link is waiting for this member."}
+    ctx.store.update("users", ctx.tid, uid, {"reset": {"h": "", "exp": 0, "used_at": now()}})
+    ctx.store.audit(ctx.tid, ctx.user.get("email", ""), "auth.reset_cancelled", uid,
+                    {"by": ctx.user.get("id", ""), "by_role": ctx.role, "ip": ctx.client_ip})
+    return {"ok": True, "cancelled": True,
+            "message": "Reset link cancelled. Any link already sent no longer works."}
+
+
 @route("GET", r"/api/v1/auth/me")
 def auth_me(ctx: Ctx) -> dict:
     t = ctx.tenant
@@ -1539,6 +1610,7 @@ def auth_me(ctx: Ctx) -> dict:
             "id": ctx.user["id"],
             "name": ctx.user["name"],
             "email": ctx.user["email"],
+            "job_title": ctx.user.get("job_title", ""),
             "role": ctx.user["role"],
             "mfa_enabled": bool(ctx.user.get("mfa_enrolled")),
             "mfa": _mfa_state(ctx.user, ctx.tenant),
@@ -1762,9 +1834,8 @@ def tenant_invite(ctx: Ctx) -> dict:
         raise ApiError(400, "VALIDATION_FAILED", "Invalid email.")
     if any(u["email"] == email for u in ctx.store.db["users"]):
         raise ApiError(409, "DUPLICATE_ACCOUNT", "User already exists.")
-    temp = ctx.body_str("password", 100) or ("Cp-" + sec.secrets.token_urlsafe(9))
-    if len(temp) < sec.NEW_PASSWORD_MIN:
-        raise ApiError(422, "WEAK_PASSWORD", f"Temporary password must be at least {sec.NEW_PASSWORD_MIN} characters.")
+    temp = str(ctx.body.get("password", "") or "") or ("Cp-" + sec.secrets.token_urlsafe(9))
+    _password_gate(temp, email)
     u = ctx.store.insert(
         "users",
         ctx.tid,
@@ -1877,13 +1948,28 @@ def tenant_permissions_save(ctx: Ctx) -> dict:
                                   for r in perm_mod.ROLES}}
 
 
+def _check_reset_scope(ctx: Ctx, target: dict, action: str) -> None:
+    """docs/58 §4. Who may act on whose reset link, inside one workspace.
+
+    - An owner may act on any other member of the workspace.
+    - A manager may act only on agents and viewers. Never on an owner, never on another manager.
+    - Nobody acts across workspaces: the target is looked up in the caller's workspace only,
+      so another workspace's member is "not found" before this rule is reached.
+    """
+    if ctx.role == "owner":
+        return
+    if perm_mod.normalise_role(target.get("role") or "") in ("owner", "manager"):
+        raise ApiError(403, "FORBIDDEN_SCOPE",
+                       f"Only an owner can {action} an owner or a manager.")
+
+
 @route("POST", r"/api/v1/tenant/users/(?P<uid>[\w]+)/send-reset", min_role="manager", bucket="auth")
 def tenant_user_send_reset(ctx: Ctx) -> dict:
     """Owner or manager: email a reset link to a team member's own address.
 
-    The member receives the link; the sender never sees it. Managers may reset agents
-    and viewers only. Owners may reset anyone except themselves (self-service is the
-    sign-in help page). The member's password is never shown to anyone.
+    The member receives the link; the sender never sees it. A manager (the old Admin
+    rights) may reset any member except an owner. An owner may reset anyone except
+    themselves (self-service is the sign-in help page). The password is never shown.
     """
     if neon.auth_mode() == "neon":
         raise ApiError(403, "LOCAL_AUTH_DISABLED", rec_mod.MSG["neon"])
@@ -1895,8 +1981,7 @@ def tenant_user_send_reset(ctx: Ctx) -> dict:
     target = ctx.store.get("users", ctx.tid, uid)
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
-    if target.get("role") in ("owner", "manager") and ctx.role != "owner":
-        raise ApiError(403, "FORBIDDEN_SCOPE", "Only an owner can send a reset link to an owner or a manager.")
+    _check_reset_scope(ctx, target, "send a reset link to")
     if not target.get("active", True):
         raise ApiError(422, "RESET_ACCOUNT_INACTIVE",
                        "This account is deactivated. Reactivate it first, then send the reset link.")

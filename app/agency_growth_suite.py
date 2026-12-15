@@ -144,11 +144,12 @@ def provision_subaccount(
         raise AgencyGrowthError(404, "TENANT_NOT_FOUND", "Agency workspace not found.")
     name = str(body.get("name") or "").strip()[:100]
     admin_email = str(body.get("admin_email") or "").strip().lower()[:140]
-    admin_password = str(body.get("admin_password") or "").strip()
+    admin_password = str(body.get("admin_password") or "")  # never trimmed: sign-in does not trim either
     if len(name) < 2 or "@" not in admin_email:
         raise AgencyGrowthError(400, "INVALID_SUBACCOUNT", "Sub-account name and valid admin_email are required.")
-    if len(admin_password) < sec.NEW_PASSWORD_MIN:
-        raise AgencyGrowthError(400, "WEAK_PASSWORD", f"Sub-account admin_password must be at least {sec.NEW_PASSWORD_MIN} characters.")
+    problems = sec.password_problems(admin_password, admin_email)
+    if problems:
+        raise AgencyGrowthError(400, "WEAK_PASSWORD", sec.password_message(problems))
     if any(u.get("email", "").lower() == admin_email for u in store.db["users"]):
         raise AgencyGrowthError(409, "EMAIL_EXISTS", "admin_email is already registered.")
 

@@ -118,7 +118,7 @@ def test_new_secrets_are_20_bytes_of_base32_and_never_repeat():
 def test_the_provisioning_uri_carries_the_parameters_an_app_needs():
     uri = totp.provisioning_uri("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", "owner@realtorestates.app")
     assert uri.startswith("otpauth://totp/")
-    for frag in ("secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", "issuer=Sell.Do",
+    for frag in ("secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", "issuer=Realtor%20Estates",
                  "algorithm=SHA1", "digits=6", "period=30"):
         assert frag in uri
     # the label is percent-encoded, so a ':' in an email cannot fork the label

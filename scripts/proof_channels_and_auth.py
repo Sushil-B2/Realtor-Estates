@@ -172,7 +172,7 @@ def main() -> int:
                 {
                     "name": "Neon Auth Proof Operator",
                     "email": proof_email,
-                    "role": "admin",
+                    "role": "manager",   # 1.42.4: Admin is removed; Manager holds its rights
                     "password_hash": sec.hash_password(proof_pw),
                     "active": True,
                 },
