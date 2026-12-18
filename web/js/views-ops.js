@@ -510,7 +510,7 @@ RE.actions['govt-cost-sheet-modal'] = async (el) => {
           <option value="municipal_council">Municipal Council / Nagar Parishad (5%)</option>
           <option value="gram_panchayat_rural">Gram Panchayat / Rural (5%)</option>
         </select></div>
-        <div class="field"><label>Buyer Gender Profile</label><select class="input" name="buyer_gender_scheme">
+        <div class="field"><label>Stamp duty concession (ownership)</label><select class="input" name="buyer_gender_scheme">
           <option value="standard">General / Standard</option>
           <option value="sole_or_joint_female">Sole / All-Female Residential (-1% Stamp Duty)</option>
         </select></div>

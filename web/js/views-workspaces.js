@@ -234,6 +234,46 @@ RE.actions['home-reset'] = async () => {
   await saveHome();
 };
 
+/* First-run guide ("Getting started"): the four things every new workspace needs.
+   Counts come from the bootstrap call that Today already makes. No new request.
+   Shown to roles that can act (agent and above). Hidden once all four are done,
+   or when the person presses Hide (kept on this device only). */
+const SETUP_STEPS = [
+  { key: 'properties', label: 'Add your first project', why: 'A project is the land or flats you sell.', route: 'properties', btn: 'Open Listings' },
+  { key: 'units', label: 'Add plots or flats', why: 'Each plot or flat gets a status: free, on hold, booked or sold.', route: 'units', btn: 'Open Plots & flats' },
+  { key: 'contacts', label: 'Add your first contact', why: 'Anyone who asks about a property.', act: 'new-lead', btn: 'Add a lead' },
+  { key: 'deals', label: 'Move a deal forward', why: 'Start a deal from a buyer and move it along the board.', route: 'pipeline', btn: 'Open Deal board' },
+];
+
+function setupGuideHtml(counts, role) {
+  if (!roleAllows('agent', role)) return '';
+  try { if (localStorage.getItem('re_setup_hidden') === '1') return ''; } catch (_) {}
+  const done = SETUP_STEPS.map((st) => Number(counts[st.key] || 0) > 0);
+  const doneCount = done.filter(Boolean).length;
+  if (doneCount === SETUP_STEPS.length) return '';
+  const next = done.indexOf(false);
+  const rows = SETUP_STEPS.map((st, i) => {
+    const btn = i !== next ? '' : st.act
+      ? `<button type="button" class="btn sm primary" data-act="${esc(st.act)}">${esc(st.btn)}</button>`
+      : `<button type="button" class="btn sm primary" data-act="goto" data-route="${esc(st.route)}">${esc(st.btn)}</button>`;
+    return `<li class="${done[i] ? 'done' : ''}">
+        <span class="setup-mark" aria-hidden="true">${done[i] ? '&#10003;' : i + 1}</span>
+        <span class="setup-text"><b>${esc(st.label)}</b><span class="muted small">${esc(st.why)}</span></span>
+        ${done[i] ? '<span class="chip green xs">Done</span>' : btn}
+      </li>`;
+  }).join('');
+  return `<section class="card card-pad setup-guide" aria-labelledby="setup-h">
+    <div class="card-head"><h2 id="setup-h">Getting started</h2><span class="chip grey">${doneCount} of ${SETUP_STEPS.length} done</span>
+      <div class="spacer"></div><button type="button" class="btn sm ghost" data-act="setup-hide">Hide</button></div>
+    <ol class="setup-steps">${rows}</ol>
+  </section>`;
+}
+
+RE.actions['setup-hide'] = () => {
+  try { localStorage.setItem('re_setup_hidden', '1'); } catch (_) {}
+  route({ force: true });
+};
+
 RE.views.dashboard = async () => {
   const b = await api('/api/v1/bootstrap?include=today');
   applyBootstrapState(b);
@@ -341,6 +381,7 @@ RE.views.dashboard = async () => {
         <p class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
         ${nothing ? '<p class="tq-allclear">All clear. Nothing needs you right now.</p>' : ''}
       </section>
+      ${setupGuideHtml(b.counts || {}, currentRole())}
       ${nothing ? '' : `<nav class="tq-jump" aria-label="Jump to a part of Today">
           ${chip('tq-reply', 'red', toReply, 'to reply')}
           ${chip('tq-visits', 'blue', visitsToday.length, visitsToday.length === 1 ? 'visit today' : 'visits today')}

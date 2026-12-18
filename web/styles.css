@@ -1246,3 +1246,10 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
 .qr-wrap figcaption { color: var(--muted); max-width: 40ch; }
 .qr { background: #fff; padding: 6px; border-radius: 12px; border: 1px solid var(--border); line-height: 0; }
 .qr svg { width: 184px; height: 184px; max-width: 100%; display: block; }
+
+/* First-run guide on Today */
+.setup-steps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.setup-steps li{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.setup-mark{width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;border:1px solid currentColor;flex:none}
+.setup-text{flex:1;display:flex;flex-direction:column;min-width:160px}
+.setup-steps li.done .setup-text{opacity:.6}
