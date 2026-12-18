@@ -576,7 +576,7 @@ table.data tbody tr:last-child td { border-bottom: 0; }
 .kcard .kmove { min-height: var(--tap); font-size: calc(14.5px * var(--fs)); }
 
 /* ---------- Visual Plot & Unit Availability Matrix ---------- */
-.unit-matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; }
+.unit-matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 12px; }
 .unit-tile {
   border: 1px solid var(--border); border-radius: var(--r); padding: 10px 12px;
   background: var(--surface); display: flex; flex-direction: column; gap: 4px;
@@ -586,7 +586,16 @@ table.data tbody tr:last-child td { border-bottom: 0; }
 .unit-tile.available { border-left: 3.5px solid var(--emerald); }
 .unit-tile.blocked { border-left: 3.5px solid var(--amber); background: var(--amber-soft); }
 .unit-tile.booked { border-left: 3.5px solid var(--brand); background: var(--brand-soft); }
-.unit-tile.sold { border-left: 3.5px solid var(--muted); background: var(--surface-2); }
+.unit-tile.sold { border-left: 3.5px solid var(--danger); background: var(--danger-soft); }
+.unit-tile.withdrawn { border-left: 3.5px solid var(--muted); background: var(--surface-2); }
+.unit-tile[hidden] { display: none; }
+.unit-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.unit-filter-btn { border: 1px solid var(--border); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.unit-filter-btn b { margin-left: 4px; color: var(--ink); }
+.unit-filter-btn.is-on { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
+.unit-filter-btn.is-on b { color: var(--brand); }
+.unit-move { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.unit-move select { width: 100%; }
 
 /* ---------- WhatsApp-Familiar 3-Pane Unified Inbox ---------- */
 .inbox { display: grid; grid-template-columns: 310px minmax(0, 1fr) 270px; min-height: 600px; }

@@ -426,15 +426,77 @@ RE.views.properties = async () => {
   return workspacePage('Listings', '',
     `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet. Add your first project, then add its plots or flats.</div>'}</div>`, `${roleAllows('manager') ? '<div class="actions"><button type="button" class="btn" data-act="listing-sync-run">Sync from website</button></div>' : ''}${addButtonHtml('new-listing', 'Add a listing')}`);
 };
+const UNIT_STATUS = {
+  available: { label: 'Available', cls: 'green' },
+  blocked: { label: 'On hold (48 h)', cls: 'amber' },
+  booked: { label: 'Booked', cls: 'blue' },
+  sold: { label: 'Sold', cls: 'red' },
+  withdrawn: { label: 'Withdrawn', cls: 'grey' },
+};
+const unitChip = (s) => {
+  const m = UNIT_STATUS[s] || { label: s || '—', cls: 'grey' };
+  return `<span class="chip ${m.cls}">${esc(m.label)}</span>`;
+};
+// Only the moves that make sense for the plot's current status. Same handlers as before.
+const unitMoves = (u, manager) => {
+  const moves = [];
+  if (['available', 'blocked'].includes(u.status)) {
+    moves.push(['unit-transaction:block', 'Hold 48 hours']);
+    moves.push(['unit-transaction:book', 'Book (with deal)']);
+  }
+  if (['blocked', 'booked'].includes(u.status)) moves.push(['unit-transaction:release', 'Release']);
+  if (manager && ['available', 'withdrawn'].includes(u.status)) {
+    moves.push(['unit-mark:booked', 'Mark booked']);
+    moves.push(['unit-mark:sold', 'Mark sold']);
+  }
+  if (manager && ['booked', 'sold', 'withdrawn'].includes(u.status)) moves.push(['unit-mark:available', 'Set available']);
+  return moves;
+};
+const unitTile = (u, manager) => {
+  const moves = unitMoves(u, manager);
+  const id = esc(u.id);
+  const control = moves.length
+    ? `<div class="unit-move"><select class="input" id="unit-move-${id}" aria-label="Change status of plot ${esc(u.unit_no || u.id)}">${moves.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select><button type="button" class="btn sm primary" data-act="unit-apply" data-id="${id}">Apply</button></div>`
+    : '<p class="muted xs" style="margin:8px 0 0">No change available for this plot.</p>';
+  return `<article class="unit-tile ${esc(u.status)}" data-status="${esc(u.status)}">
+    <div class="row between"><h2>${esc(u.unit_no || u.id)}</h2>${unitChip(u.status)}</div>
+    <div class="num b" style="margin:6px 0 2px">${fmtMoney(u.price, false)}</div>
+    <div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div>
+    ${control}
+  </article>`;
+};
 RE.views.units = async params => {
   const b = await api('/api/v1/properties');
   const properties = b.properties || b.items || [];
   const pid = params?.id || properties[0]?.id;
   const data = pid ? await api('/api/v1/properties/' + encodeURIComponent(pid) + '/units') : { units: [] };
   RE.state.unitRows = data.units || [];
+  const units = data.units || [];
+  const manager = roleAllows('manager');
+  const counts = units.reduce((acc, u) => { acc[u.status] = (acc[u.status] || 0) + 1; return acc; }, {});
+  const filters = [['all', 'All', units.length], ['available', 'Available', counts.available || 0], ['blocked', 'On hold', counts.blocked || 0],
+    ['booked', 'Booked', counts.booked || 0], ['sold', 'Sold', counts.sold || 0], ['withdrawn', 'Withdrawn', counts.withdrawn || 0]];
   return workspacePage('Plots & flats', '',
-    `<div class="row wrap" style="margin-bottom:16px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
-    <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}${roleAllows('manager') && ['available', 'withdrawn'].includes(u.status) ? `<button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="booked">Mark booked</button><button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="sold">Mark sold</button>` : ''}${roleAllows('manager') && ['booked','sold','withdrawn'].includes(u.status) ? `<button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="available">Set available</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`, pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
+    `<div class="row wrap" style="margin-bottom:12px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
+    <div class="unit-filter" role="group" aria-label="Show plots by status">${filters.map(([k, l, n]) => `<button type="button" class="unit-filter-btn${k === 'all' ? ' is-on' : ''}" data-act="unit-filter" data-status="${k}" aria-pressed="${k === 'all'}">${esc(l)} <b>${n}</b></button>`).join('')}</div>
+    <div class="unit-matrix">${units.map(u => unitTile(u, manager)).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`,
+    pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
+};
+RE.actions['unit-filter'] = async el => {
+  const want = el.dataset.status;
+  document.querySelectorAll('.unit-filter-btn').forEach(b => {
+    const on = b === el;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('.unit-tile').forEach(t => { t.hidden = want !== 'all' && t.dataset.status !== want; });
+};
+RE.actions['unit-apply'] = async el => {
+  const sel = document.getElementById('unit-move-' + el.dataset.id);
+  if (!sel || !sel.value) return;
+  const [act, op] = sel.value.split(':');
+  const handler = RE.actions[act];
+  if (typeof handler === 'function') await handler({ dataset: { id: el.dataset.id, op } });
 };
 RE.actions['unit-transaction'] = async el => {
   const op = el.dataset.op;

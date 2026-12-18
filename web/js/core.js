@@ -617,7 +617,7 @@ const WORKSPACES = [
     id: 'properties', group: 'Daily work', label: 'Properties', icon: 'building', defaultRoute: 'properties',
     tabs: [
       { id: 'properties', label: 'Listings', icon: 'building', hint: 'Your projects and what they cost.' },
-      { id: 'units', label: 'Plots & flats', icon: 'grid', hint: 'Green is free, amber is on hold, blue is booked, grey is sold.' },
+      { id: 'units', label: 'Plots & flats', icon: 'grid', hint: 'Green is available, amber is on hold, blue is booked, red is sold.' },
       { id: 'vault', label: 'Land papers', icon: 'fileCheck', hint: 'Check 7/12, RERA and title papers before you sell.' },
     ],
   },
