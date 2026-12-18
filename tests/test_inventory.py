@@ -253,12 +253,22 @@ def test_units_are_scoped_to_the_tenant(owner, other_tenant):
     assert other_tenant.call("GET", "/api/v1/units")[1]["summary"]["total"] == 0
 
 
-def test_a_status_patch_cannot_mark_a_unit_sold(owner):
+def test_owner_marks_sold_by_hand_with_a_note_and_agents_cannot(owner):
+    """2026-12-18: owner or manager may mark Sold/Booked by hand; an agent may not."""
     prop = _a_property(owner)
     unit = owner.call("POST", f"/api/v1/properties/{prop['id']}/units",
                       {"unit_no": f"S{int(time.time()) % 100000}", "price": 1_000_000})[1]["unit"]
     status, body, _ = owner.call("PATCH", f"/api/v1/units/{unit['id']}", {"status": "sold"})
-    assert status == 409 and body["error"]["code"] == "USE_THE_DEAL"
+    assert status == 409 and body["error"]["code"] == "NOTE_REQUIRED"
+    status, body, _ = owner.call("PATCH", f"/api/v1/units/{unit['id']}",
+                                 {"status": "sold", "note": "Sold on website, buyer ref 12"})
+    assert status == 200 and body["unit"]["status"] == "sold"
+    agent = Session()
+    agent.login("agent@realtorestates.app")
+    status, body, _ = agent.call("PATCH", f"/api/v1/units/{unit['id']}", {"status": "available"})
+    assert status == 403 and body["error"]["code"] == "FORBIDDEN_SCOPE"
+    status, body, _ = owner.call("PATCH", f"/api/v1/units/{unit['id']}", {"status": "available"})
+    assert status == 200 and body["unit"]["status"] == "available"
     status, body, _ = owner.call("PATCH", f"/api/v1/units/{unit['id']}", {"status": "withdrawn"})
     assert status == 200 and body["unit"]["status"] == "withdrawn"
 
@@ -288,3 +298,30 @@ def test_the_unit_history_records_who_did_what(owner):
     events = owner.call("GET", "/api/v1/units/audit")[1]["events"]
     mine = [e for e in events if e["unit_id"] == unit["id"]]
     assert {e["event"] for e in mine} >= {"created", "blocked", "booked"}
+
+
+def test_owner_mark_is_refused_for_a_deal_linked_plot():
+    held = a_unit(status="booked", booking={"deal_id": "deal_1", "by": "u", "at": NOW})
+    with pytest.raises(ivt.InventoryError) as exc:
+        ivt.apply_owner_mark(held, "available", "usr_1", "", NOW)
+    assert exc.value.code == "DEAL_LINKED"
+
+
+def test_owner_mark_sets_booked_and_blocks_a_deal_from_taking_it():
+    patch = ivt.apply_owner_mark(a_unit(), "booked", "usr_1", "Booked on website", NOW)
+    assert patch["status"] == "booked" and patch["booking"]["manual"] is True
+    manual = a_unit(**patch)
+    assert manual["history"][-1]["event"] == "manual:booked"
+    with pytest.raises(ivt.InventoryError) as exc:
+        ivt.apply_booking(manual, deal_id="deal_9", contact_id="c", by="u", at=NOW)
+    assert exc.value.code == "UNIT_ALREADY_BOOKED"
+
+
+def test_owner_mark_needs_a_note_for_sold_and_booked():
+    with pytest.raises(ivt.InventoryError) as exc:
+        ivt.apply_owner_mark(a_unit(), "sold", "usr_1", "", NOW)
+    assert exc.value.code == "NOTE_REQUIRED"
+    assert ivt.apply_owner_mark(a_unit(status="withdrawn"), "available", "usr_1", "", NOW)["status"] == "available"
+    with pytest.raises(ivt.InventoryError) as exc:
+        ivt.apply_owner_mark(a_unit(), "available", "usr_1", "", NOW)
+    assert exc.value.code == "ALREADY_SET"

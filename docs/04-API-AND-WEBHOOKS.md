@@ -1,6 +1,6 @@
 # 04 — API & Webhooks
 
-Base: `/api/v1`. 358 routes. JSON in, JSON out. All tenant-scoped routes are authorised from the
+Base: `/api/v1`. 362 routes. JSON in, JSON out. All tenant-scoped routes are authorised from the
 session, never from the payload.
 
 ---
@@ -158,7 +158,7 @@ unless marked public.
 | Method | Path | Notes |
 |---|---|---|
 | `GET`/`POST` | `/properties/{id}/units`, `/properties/{id}/units/bulk` | Deterministic floor-major grid; re-runs skip existing numbers |
-| `GET`/`PATCH` | `/units`, `/units/{id}` | Ledger view; a status PATCH cannot reach `booked`/`sold` (`USE_THE_DEAL`) |
+| `GET`/`PATCH` | `/units`, `/units/{id}` | Ledger view; sales agents cannot change a plot's status at all (`FORBIDDEN_SCOPE`) and can edit details only; owner or manager can mark Sold, Booked, Available, or Withdrawn by hand (Sold and Booked need a note) |
 | `POST` | `/units/{id}/block`, `/release`, `/book` | 48 h default hold (max 720), self-releasing by derivation; a second hold is `409` naming the holder |
 | `GET` | `/units/audit` | Unit history across the tenant |
 

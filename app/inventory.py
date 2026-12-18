@@ -257,6 +257,53 @@ def apply_manual_status(unit: dict, target: str, by: str, at: int | None = None)
     return patch
 
 
+OWNER_MARK_TARGETS = ("available", "booked", "sold", "withdrawn")
+OWNER_MARK_NOTE_REQUIRED = ("booked", "sold")
+
+
+def deal_link(unit: dict, at: int | None = None) -> str:
+    """The deal that holds this plot right now, or '' if none. Manual marks never touch a deal's plot."""
+    at = int(at if at is not None else time.time())
+    status = effective_status(unit, at)
+    if status == "booked":
+        return str((unit.get("booking") or {}).get("deal_id") or "")
+    if status == "sold":
+        return str((unit.get("sold") or {}).get("deal_id") or "")
+    if status == "blocked":
+        return str((unit.get("block") or {}).get("deal_id") or "")
+    return ""
+
+
+def apply_owner_mark(unit: dict, target: str, by: str, note: str = "", at: int | None = None) -> dict:
+    """Owner or manager sets Sold, Booked, Available, or Withdrawn by hand (no deal needed).
+
+    A plot held by a deal is refused: change the deal instead. Sold and Booked need a short
+    note. Every mark goes into the plot's history, so the change can be traced.
+    """
+    at = int(at if at is not None else time.time())
+    status = effective_status(unit, at)
+    if target not in OWNER_MARK_TARGETS:
+        raise InventoryError("INVALID_STATUS", "Choose Sold, Booked, Available, or Withdrawn.")
+    if status == target:
+        raise InventoryError("ALREADY_SET", f"This plot is already '{target}'.")
+    if deal_link(unit, at):
+        raise InventoryError("DEAL_LINKED", "This plot is linked to a deal. Change the deal instead.",
+                             {"deal_id": deal_link(unit, at)})
+    note = (note or "").strip()
+    if target in OWNER_MARK_NOTE_REQUIRED and len(note) < 3:
+        raise InventoryError("NOTE_REQUIRED", "Add a short note (for example the buyer's reference or 'sold on website').")
+    history = list(unit.get("history") or [])
+    entry = {"event": f"manual:{target}", "from": status, "by": by, "at": at}
+    if note:
+        entry["note"] = note[:120]
+    history.append(entry)
+    patch: dict = {"status": target, "block": {}, "history": history[-30:]}
+    mark = {"manual": True, "by": by, "at": at, "note": note[:120]}
+    patch["booking"] = {"deal_id": "", **mark} if target == "booked" else {}
+    patch["sold"] = {"deal_id": "", **mark} if target == "sold" else {}
+    return patch
+
+
 # ---------------------------------------------------------------------------
 # 4. Summary
 # ---------------------------------------------------------------------------

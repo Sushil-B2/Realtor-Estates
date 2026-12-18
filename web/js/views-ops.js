@@ -5,7 +5,7 @@
 
 /* History lines are stored in system words ("outbound call · no_answer").
    Show them in everyday words; unknown lines are shown unchanged. */
-const CHANNEL_NAMES = { whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Call', email: 'Email', web: 'Website', instagram: 'Instagram', facebook: 'Facebook' };
+const CHANNEL_NAMES = { whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Call', email: 'Email', web: 'Website', webchat: 'Website chat', instagram: 'Instagram', facebook: 'Facebook' };
 const channelName = (c) => CHANNEL_NAMES[String(c || '').toLowerCase()] || String(c || '');
 const CALL_RESULT = { answered: 'you talked', missed: 'missed', no_answer: 'no answer', voicemail: 'left a voicemail', busy: 'line busy' };
 function plainHistory(text) {
@@ -689,7 +689,7 @@ const INBOX_CHANNELS = [
   { id: 'whatsapp', label: 'WhatsApp', help: 'Connect WhatsApp in Connections. Buyers who message your WhatsApp number appear here.' },
   { id: 'sms', label: 'SMS', help: 'Connect your SMS sender in Connections. Replies to your texts appear here.' },
   { id: 'email', label: 'Email', help: 'Connect a mailbox in Connections. Replies from buyers appear here.' },
-  { id: 'webchat', label: 'Web chat', help: 'Chats from your website chat box appear here.' },
+  { id: 'webchat', label: 'Website chat', help: 'Chats and leads sent from your website appear here.' },
   { id: 'messenger', label: 'Messenger', headline: 'Messenger is not connected yet', unavailable: true, help: 'Facebook Messenger needs a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
   { id: 'instagram', label: 'Instagram DMs', headline: 'Instagram DMs are not connected yet', unavailable: true, help: 'Instagram direct messages need a Meta business app that Meta has approved. Once it is approved and connected in Connections, conversations appear here.' },
 ];

@@ -18,8 +18,10 @@ import copy
 import csv
 import datetime
 import hashlib
+import hmac
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -41,6 +43,7 @@ from . import realtime as rt
 from .db import StorageUnavailable
 from . import vertical as vt
 from . import ingest as ing
+from . import listing_sync as lsync
 from . import media as md
 from . import proofing as pf
 from . import totp as totpmod
@@ -3477,6 +3480,66 @@ def property_units_bulk(ctx: Ctx) -> dict:
             "summary": ivt.summarize(ctx.store.all("units", ctx.tid))}
 
 
+def _sync_catalog(ctx: Ctx) -> tuple[list[dict], dict, dict]:
+    """Read the website catalog and plan the changes. No writes here."""
+    try:
+        projects = lsync.load_projects(lsync.fetch_catalog)
+    except lsync.SyncError as exc:
+        status = 502 if exc.code.startswith("SOURCE_") else 422
+        raise ApiError(status, exc.code, exc.message)
+    props = ctx.store.all("properties", ctx.tid)
+    units = ctx.store.all("units", ctx.tid)
+    return projects, lsync.plan(projects, props, units, now()), {"source": lsync.SOURCE_URL}
+
+
+@route("POST", r"/api/v1/listing-sync/preview")
+def listing_sync_preview(ctx: Ctx) -> dict:
+    """Show what the website sync would change. Writes nothing."""
+    ctx.require("write")
+    _projects, p, meta = _sync_catalog(ctx)
+    return {**meta, "summary": lsync.summary(p)}
+
+
+@route("POST", r"/api/v1/listing-sync/apply")
+def listing_sync_apply(ctx: Ctx) -> dict:
+    """Apply the sync. The first run needs confirm: true after the preview."""
+    ctx.require("write")
+    if ctx.body.get("confirm") is not True:
+        raise ApiError(400, "CONFIRM_REQUIRED", "Review the preview first, then send confirm: true.")
+    with ctx.store.lock:
+        _projects, p, meta = _sync_catalog(ctx)
+        result = lsync.apply(ctx.store, ctx.tid, ctx.user.get("id", "website-sync"), p, now())
+    return {**meta, "summary": result}
+
+
+@route("POST", r"/api/v1/listing-sync/scheduled", public=True, bucket="webhook")
+def listing_sync_scheduled(ctx: Ctx) -> dict:
+    """Scheduled website sync (3 runs a day, from a GitHub Actions timer). One workspace only.
+
+    Off unless LISTING_SYNC_TOKEN (at least 32 characters) and LISTING_SYNC_TENANT_ID are set in the
+    environment. The caller must send `Authorization: Bearer <LISTING_SYNC_TOKEN>`. It applies the same
+    plan as the manual sync and never uses a person's session. Sales agents are not involved.
+    """
+    token = os.environ.get("LISTING_SYNC_TOKEN", "")
+    tid = os.environ.get("LISTING_SYNC_TENANT_ID", "")
+    if len(token) < 32 or not tid:
+        raise ApiError(404, "NOT_FOUND", "Scheduled listing sync is not configured.")
+    given = (ctx.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8")):
+        raise ApiError(401, "UNAUTHORIZED", "The sync token is missing or wrong.")
+    if not any(t.get("id") == tid for t in ctx.store.db["tenants"]):
+        raise ApiError(404, "NOT_FOUND", "The scheduled sync workspace was not found.")
+    with ctx.store.lock:
+        try:
+            projects = lsync.load_projects(lsync.fetch_catalog)
+        except lsync.SyncError as exc:
+            status = 502 if exc.code.startswith("SOURCE_") else 422
+            raise ApiError(status, exc.code, exc.message)
+        plan = lsync.plan(projects, ctx.store.all("properties", tid), ctx.store.all("units", tid), now())
+        result = lsync.apply(ctx.store, tid, "website-sync (scheduled)", plan, now())
+    return {"source": lsync.SOURCE_URL, "summary": result}
+
+
 @route("GET", r"/api/v1/units")
 def units_list(ctx: Ctx) -> dict:
     at = now()
@@ -3497,8 +3560,19 @@ def units_patch(ctx: Ctx) -> dict:
         raise ApiError(404, "NOT_FOUND", "Unit not found.")
     patch: dict = {}
     if "status" in ctx.body:
+        # Any plot status change (available, withdrawn, booked, sold, and their reversals) is owner or manager only.
+        # Sales agents change listing details only.
+        if ctx.role not in ("owner", "manager"):
+            raise ApiError(403, "FORBIDDEN_SCOPE", "Only the owner or a manager can change a plot's status. Sales agents can edit listing details only.")
+        target = ctx.body_str("status", 20, required=True)
+        by = ctx.user.get("id", "")
+        current = ivt.effective_status(unit, now())
+        owner_mark = target in ("booked", "sold") or current in ("booked", "sold")
         try:
-            patch.update(ivt.apply_manual_status(unit, ctx.body_str("status", 20, required=True), ctx.user.get("id", ""), now()))
+            if owner_mark:
+                patch.update(ivt.apply_owner_mark(unit, target, by, ctx.body_str("note", 120), now()))
+            else:
+                patch.update(ivt.apply_manual_status(unit, target, by, now()))
         except ivt.InventoryError as exc:
             raise ApiError(409, exc.code, exc.message, [exc.details])
     if "price" in ctx.body:
@@ -3509,6 +3583,8 @@ def units_patch(ctx: Ctx) -> dict:
         patch["facing"] = ctx.body_str("facing", 12)
     if not patch:
         raise ApiError(400, "VALIDATION_FAILED", "Nothing to update.")
+    # 1.45.3: a person changed this plot, so the website sync must not overwrite it (docs listing-sync).
+    patch["crm_edited"] = True
     upd = ctx.store.update("units", ctx.tid, unit["id"], patch)
     ctx.audit("unit.updated", unit["id"], {"changed": sorted(patch)})
     return {"unit": ivt.describe(upd or unit, now())}
@@ -7033,6 +7109,34 @@ def inbound_hooks_create(ctx: Ctx) -> dict:
     }
 
 
+@route("PATCH", r"/api/v1/connectors/inbound-hooks/(?P<hid>[\w]+)")
+def inbound_hooks_update(ctx: Ctx) -> dict:
+    """Rename a webhook or change what it does. The address and signing secret do not change."""
+    ctx.require("manage_tenant")
+    hid = ctx.params["hid"]
+    hooks = conn_mod.list_inbound_hooks(ctx.tenant)
+    found = next((h for h in hooks if h["id"] == hid), None)
+    if not found:
+        raise ApiError(404, "NOT_FOUND", "Inbound hook not found.")
+    patch: dict = {}
+    if "name" in ctx.body:
+        patch["name"] = ctx.body_str("name", 80, required=True)
+    if "target_action" in ctx.body:
+        action = (ctx.body_str("target_action", 32, required=True) or "").lower()
+        if action not in ("lead.capture", "whatsapp.inbound", "call.log", "deal.note"):
+            raise ApiError(422, "VALIDATION_FAILED", "target_action must be lead.capture, whatsapp.inbound, call.log, or deal.note.")
+        patch["target_action"] = action
+    if not patch:
+        raise ApiError(400, "VALIDATION_FAILED", "Nothing to update.")
+    updated = [{**h, **patch} if h["id"] == hid else h for h in hooks]
+    settings = dict(ctx.tenant.get("settings") or {})
+    settings["inbound_hooks"] = updated
+    ctx.store.update("tenants", ctx.tid, ctx.tid, {"settings": settings})
+    ctx.tenant["settings"] = settings
+    ctx.audit("inbound_hook.updated", hid, {"changed": sorted(patch)})
+    return {"inbound_hook": conn_mod.public_inbound_hook({**found, **patch})}
+
+
 @route("DELETE", r"/api/v1/connectors/inbound-hooks/(?P<hid>[\w]+)")
 def inbound_hooks_delete(ctx: Ctx) -> dict:
     ctx.require("manage_tenant")
@@ -7169,7 +7273,8 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
                     "email_enc": "",
                     "email_hash": "",
                     "city": city_raw,
-                    "source": f"Webhook:{found_hook['name'][:24]}",
+                    # 2026-12-18: a lead form or website chat is not WhatsApp; label it as such.
+                    "source": "Website chat or lead sync" if action == "lead.capture" else f"Webhook:{found_hook['name'][:24]}",
                     "stage": "new",
                     "score": 62,
                     "intent": "warm",
@@ -7183,11 +7288,12 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
         result_meta["contact_id"] = cid
 
         if action == "whatsapp.inbound" or (action == "lead.capture" and text_raw):
+            chan = "webchat" if action == "lead.capture" else "whatsapp"  # website form/chat vs real WhatsApp
             conv = next((x for x in ctx.store.all("conversations", tid) if x["contact_id"] == cid), None)
             in_msg = {
                 "id": nid("msg"),
                 "dir": "in",
-                "channel": "whatsapp",
+                "channel": chan,
                 "text": sec.redact_secrets(text_raw or f"New enquiry from {name_raw}"),
                 "at": now(),
                 "ai": False,
@@ -7202,11 +7308,11 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
             else:
                 ctx.store.insert(
                     "conversations", tid,
-                    {"contact_id": cid, "channel": "whatsapp", "unread": 1, "messages": [in_msg], "last_at": in_msg["at"]},
+                    {"contact_id": cid, "channel": chan, "unread": 1, "messages": [in_msg], "last_at": in_msg["at"]},
                     prefix="cnv",
                 )
             ctx.store.update("contacts", tid, cid, {"last_inbound_at": in_msg["at"], "last_activity_at": in_msg["at"]})
-            rt.HUB.publish(tid, "inbox.message", cid, {"channel": "whatsapp", "dir": "in"}, collections=("conversations", "contacts"))
+            rt.HUB.publish(tid, "inbox.message", cid, {"channel": chan, "dir": "in"}, collections=("conversations", "contacts"))
         elif action == "call.log":
             outcome = sec.clean(str(_pick_field("outcome", ("outcome", "status")) or "answered"), 20).lower()
             if outcome not in ("answered", "missed", "no_answer", "voicemail", "busy"):

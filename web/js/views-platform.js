@@ -141,6 +141,15 @@ function connKeyList(keys) {
   </div>`;
 }
 
+// 2026-12-18: plain names for what a webhook does (the server keeps the codes).
+const HOOK_TYPES = [
+  { id: 'lead.capture', label: 'Website chat or lead sync', help: 'Creates or updates the contact. Messages show under Website chat.' },
+  { id: 'whatsapp.inbound', label: 'WhatsApp message', help: 'Treats the message as a WhatsApp message and opens the 24-hour window.' },
+  { id: 'call.log', label: 'Call log', help: 'Logs a finished call on the contact.' },
+  { id: 'deal.note', label: 'Deal note', help: 'Adds a note to a deal.' },
+];
+const hookTypeLabel = (id) => (HOOK_TYPES.find((t) => t.id === id) || { label: id || 'Website chat or lead sync' }).label;
+
 function connHooksCard(hooks, logsById, canManage) {
   const origin = location.origin;
   const list = (hooks || []).length ? hooks.map((h) => {
@@ -148,12 +157,13 @@ function connHooksCard(hooks, logsById, canManage) {
     const logs = logsById[h.id] || [];
     const st = connHookStatus(logs);
     return `<div class="card card-pad" style="margin-bottom:10px">
-      <div class="row wrap"><span class="b">${esc(h.name || 'Webhook')}</span><span class="spacer"></span></div>
+      <div class="row wrap"><span class="b">${esc(h.name || 'Webhook')}</span><span class="chip grey xs" style="margin-left:8px">${esc(hookTypeLabel(h.target_action))}</span><span class="spacer"></span></div>
       <div style="margin-top:6px">${connStatusLine(st)}</div>
       <div class="xs muted mono" style="margin-top:8px;word-break:break-all">${esc(url)}</div>
       <div class="row wrap" style="gap:8px;margin-top:10px">
         <button class="btn sm" data-act="copy-text" data-text="${esc(url)}">Copy address</button>
         <button class="btn sm" data-act="conn-hook-log" data-id="${esc(h.id)}">Recent deliveries (${logs.length})</button>
+        ${canManage ? `<button class="btn sm" data-act="conn-hook-type" data-id="${esc(h.id)}" data-type="${esc(h.target_action || 'lead.capture')}">What it does</button>` : ''}
         ${canManage ? `<button class="btn sm" data-act="conn-hook-remove" data-id="${esc(h.id)}">Remove</button>` : ''}
       </div>
     </div>`;
@@ -376,6 +386,22 @@ RE.actions['conn-hook-create'] = async () => {
   }
 };
 
+RE.actions['conn-hook-type'] = (el) => {
+  const cur = el.dataset.type || 'lead.capture';
+  modal({ title: 'What does this webhook do?',
+    body: `<form data-form="hook-type" id="hook-type-form"><input type="hidden" name="id" value="${esc(el.dataset.id)}">
+      <div class="field"><label for="hook-type-sel">Type</label><select class="input" id="hook-type-sel" name="target_action">
+        ${HOOK_TYPES.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+      </select></div>
+      <p class="muted small">The address and signing secret do not change. Only what the CRM does with each message.</p>
+      <button type="submit" class="btn primary">Save</button></form>` });
+};
+RE.actions['form:hook-type'] = async (payload) => {
+  try {
+    await api('/api/v1/connectors/inbound-hooks/' + encodeURIComponent(payload.id), { method: 'PATCH', body: { target_action: payload.target_action } });
+    closeModal(); toast('Saved', 'ok'); await refreshView();
+  } catch (e) { toast(e.message, 'bad'); }
+};
 RE.actions['conn-hook-log'] = (el) => {
   const logs = (RE._connHookLogs || {})[el.dataset.id] || [];
   const rows = logs.length ? logs.map((d) => `<div class="row wrap" style="padding:8px 0;border-bottom:1px solid var(--border);gap:10px">
@@ -705,7 +731,7 @@ RE.actions['new-inbound-hook'] = () => {
       <div class="grid g-2">
         <div class="field"><label>CRM Action</label>
           <select class="input" name="target_action">
-            <option value="lead.capture">Capture / Upsert Lead (+ optional message)</option>
+            <option value="lead.capture">Website chat or lead sync (creates or updates the contact)</option>
             <option value="whatsapp.inbound">Inbound WhatsApp Message (opens 24h window)</option>
             <option value="call.log">Log Completed Call Activity</option>
             <option value="deal.note">Append Deal Note</option>

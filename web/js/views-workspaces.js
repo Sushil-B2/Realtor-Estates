@@ -424,7 +424,7 @@ RE.views.visits = async () => {
 RE.views.properties = async () => {
   const b = await api('/api/v1/properties');
   return workspacePage('Listings', '',
-    `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet. Add your first project, then add its plots or flats.</div>'}</div>`, addButtonHtml('new-listing', 'Add a listing'));
+    `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet. Add your first project, then add its plots or flats.</div>'}</div>`, `${roleAllows('manager') ? '<div class="actions"><button type="button" class="btn" data-act="listing-sync-run">Sync from website</button></div>' : ''}${addButtonHtml('new-listing', 'Add a listing')}`);
 };
 RE.views.units = async params => {
   const b = await api('/api/v1/properties');
@@ -434,7 +434,7 @@ RE.views.units = async params => {
   RE.state.unitRows = data.units || [];
   return workspacePage('Plots & flats', '',
     `<div class="row wrap" style="margin-bottom:16px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
-    <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`, pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
+    <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}${roleAllows('manager') && ['available', 'withdrawn'].includes(u.status) ? `<button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="booked">Mark booked</button><button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="sold">Mark sold</button>` : ''}${roleAllows('manager') && ['booked','sold','withdrawn'].includes(u.status) ? `<button class="btn sm" data-act="unit-mark" data-id="${esc(u.id)}" data-op="available">Set available</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`, pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
 };
 RE.actions['unit-transaction'] = async el => {
   const op = el.dataset.op;
@@ -450,6 +450,52 @@ RE.actions['form:unit-transaction'] = async payload => {
   if (!['block','book','release'].includes(op)) return;
   await api('/api/v1/units/' + encodeURIComponent(payload.unit_id) + '/' + op, { method: 'POST', body: op === 'release' ? {} : { deal_id: payload.deal_id, hours: 48 } });
   closeModal(); toast('Saved', 'ok'); await refreshView();
+};
+// Website sync: preview first, then apply. The website is the master; CRM edits are kept.
+const SYNC_LABELS = [
+  ['projects_new', 'Listings to add'], ['plots_new', 'Plots to add'],   ['plots_reinstated', 'Plots available again'], ['plots_changed', 'Plot details updated'],
+  ['plots_sold', 'Plots the website marks sold (now Sold)'], ['plots_withdrawn', 'Plots removed from the website (withdrawn for review)'], ['held_for_crm_edit', 'Kept: edited in the CRM'],
+  ['held_for_deal', 'Kept: held by a deal'], ['held_unknown_status', 'Kept: unclear status on the website'],
+  ['unchanged', 'No change'],
+];
+RE.actions['listing-sync-run'] = async () => {
+  let prev;
+  try { prev = await api('/api/v1/listing-sync/preview', { method: 'POST', body: {} }); }
+  catch (e) { return toast(e.message, 'bad'); }
+  const rows = SYNC_LABELS.map(([k, label]) => `<tr><td>${esc(label)}</td><td class="num b" style="text-align:right">${Number(prev.summary[k] || 0)}</td></tr>`).join('');
+  modal({ title: 'Sync from website',
+    body: `<p class="muted small">Your website's plot list is the master. Plots you edited in the CRM are kept.</p><table class="table"><tbody>${rows}</tbody></table><p class="muted small" style="margin-top:12px">Nothing is saved until you press Apply sync.</p>`,
+    foot: '<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="listing-sync-apply">Apply sync</button>' });
+};
+RE.actions['listing-sync-apply'] = async () => {
+  try {
+    await api('/api/v1/listing-sync/apply', { method: 'POST', body: { confirm: true } });
+    closeModal(); toast('Website sync saved', 'ok'); await refreshView();
+  } catch (e) { toast(e.message, 'bad'); }
+};
+// 2026-12-18: owner or manager marks a plot Booked, Sold, or Available by hand (no deal). The server enforces the role.
+RE.actions['unit-mark'] = async el => {
+  const op = el.dataset.op;
+  if (!['booked', 'sold', 'available'].includes(op)) return;
+  const unitId = el.dataset.id;
+  if (op === 'available') {
+    try {
+      await api('/api/v1/units/' + encodeURIComponent(unitId), { method: 'PATCH', body: { status: 'available' } });
+      toast('Plot set to available', 'ok');
+      await refreshView();
+    } catch (e) { toast(e.message, 'bad'); }
+    return;
+  }
+  modal({ title: op === 'sold' ? 'Mark as sold' : 'Mark as booked',
+    body: `<form data-form="unit-mark" id="unit-mark-form"><input type="hidden" name="unit_id" value="${esc(unitId)}"><input type="hidden" name="op" value="${op}"><div class="field"><label for="unit-mark-note">Short note</label><input class="input" id="unit-mark-note" name="note" required minlength="3" maxlength="120" placeholder="For example: buyer reference, or sold on website"></div><p class="muted small">This does not create a deal. The change is kept in the plot's history.</p><button type="submit" class="btn primary">Save</button></form>` });
+};
+RE.actions['form:unit-mark'] = async payload => {
+  const op = payload.op;
+  if (!['booked', 'sold'].includes(op)) return;
+  try {
+    await api('/api/v1/units/' + encodeURIComponent(payload.unit_id), { method: 'PATCH', body: { status: op, note: String(payload.note || '').trim() } });
+    closeModal(); toast('Saved', 'ok'); await refreshView();
+  } catch (e) { toast(e.message, 'bad'); }
 };
 RE.views.vault = async () => workspacePage('Land papers', '',
   '<div class="grid g-2"><article class="card card-pad"><h2>Revenue & title verification</h2><p class="muted small" style="margin:12px 0">7/12, NA clearance and title documentation tools.</p><button class="btn primary" data-act="govt-revenue-vault-modal">Open verification workspace</button></article><article class="card card-pad"><h2>Agreement readiness</h2><p class="muted small" style="margin:12px 0">Inspect deal-specific registration and handover requirements.</p><a class="btn" href="#/closing" data-nav>Open closing desk</a></article></div>');

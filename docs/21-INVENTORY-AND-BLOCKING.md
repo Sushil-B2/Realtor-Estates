@@ -36,10 +36,16 @@ agent standing with a buyer needs to know who to call, not that something is
 
 **State only moves forward.** `available → blocked → booked → sold`, with release
 back to `available` from `blocked`/`booked` (a cancelled booking) and
-`withdrawn` for a pulled unit. A status `PATCH` cannot reach `booked` or `sold`
-(`USE_THE_DEAL`) — a sale with no token payment is a data-entry accident, not a
-shortcut. `sell()` refuses a unit that was not booked *by that deal*
-(`SALE_WITHOUT_BOOKING`).
+`withdrawn` for a pulled unit. A status `PATCH` by a sales agent is refused (`FORBIDDEN_SCOPE`): agents edit
+listing details only. **Owner and manager** can mark a plot Sold, Booked, Available,
+or Withdrawn by hand (2026-12-18, no deal needed): Sold and Booked need a short
+note, the mark is written to the plot's history with `manual: true`, and it is
+refused for a plot a deal holds (`DEAL_LINKED`). A manual mark is protected from
+the website sync like any CRM edit. A plot the website marks sold becomes Sold with the
+note "Sold on website" (no deal needed, `manual: true`). A plot that leaves the website's
+list is Withdrawn with the note "Sold or removed on website" for a person to review; leaving
+the list never marks it Sold by itself. `sell()`
+still refuses a unit that was not booked *by that deal* (`SALE_WITHOUT_BOOKING`).
 
 ## 3. The deal carries the unit
 
