@@ -1535,6 +1535,9 @@ document.addEventListener('change', (e) => {
   if (sel) RE.actions['change-role'](sel);
   const dep = e.target.closest('[data-act="change-department"]');
   if (dep) RE.actions['change-department'](dep);
+  // 1.45.3: picking an item in the team action list runs it. A click only opens the list.
+  const memberAct = e.target.closest('[data-act="member-action"]');
+  if (memberAct) RE.actions['member-action'](memberAct, null);
 });
 
 // 1.42.4 team controls: department, per-person narrowing, and the owner's permission table.
