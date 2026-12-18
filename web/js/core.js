@@ -734,6 +734,7 @@ const NEW_MENU = [
   { act: 'new-lead', icon: 'userPlus', label: 'New lead' },
   { act: 'schedule-visit', icon: 'calendar', label: 'Site visit' },
   { act: 'new-task', icon: 'checkCircle', label: 'Task' },
+  { act: 'new-listing', icon: 'building', label: 'Listing' },
 ];
 
 function ensureShell(meta = {}) {

@@ -42,12 +42,16 @@ function tqRow({ openAct, openId, name, why, btn, btnAct, btnId, primary }) {
   </div>`;
 }
 
+/* Today shows the top 3 of each queue. The rest is one click away ("See all"). */
+const TODAY_ROWS_SHOWN = 3;
 function tqSection({ id, tone, title, count, rows, empty, more }) {
+  const shown = rows.slice(0, TODAY_ROWS_SHOWN);
+  const left = Math.max(0, (count || rows.length) - shown.length);
   return `<section class="tq-sec" id="${id}" tabindex="-1" aria-labelledby="${id}-h">
     <div class="tq-head"><span class="tdot ${tone}" aria-hidden="true"></span><h2 id="${id}-h">${esc(title)}</h2>
       <span class="tq-count">${fmtNum(count)}</span>
-      ${more ? `<a class="tq-more" href="#/${more}" data-nav>See all</a>` : ''}</div>
-    ${rows.length ? `<div class="tq-list">${rows.join('')}</div>` : `<p class="tq-empty">${esc(empty)}</p>`}
+      ${more ? `<a class="tq-more" href="#/${more}" data-nav>${left > 0 ? `See all ${fmtNum(count)}` : 'See all'}</a>` : ''}</div>
+    ${shown.length ? `<div class="tq-list">${shown.join('')}</div>` : `<p class="tq-empty">${esc(empty)}</p>`}
   </section>`;
 }
 
@@ -252,8 +256,9 @@ function setupGuideHtml(counts, role) {
   const doneCount = done.filter(Boolean).length;
   if (doneCount === SETUP_STEPS.length) return '';
   const next = done.indexOf(false);
-  const rows = SETUP_STEPS.map((st, i) => {
-    const btn = i !== next ? '' : st.act
+  // withButton: only the next step gets a button, and the folded list never repeats it.
+  const rowHtml = (st, i, withButton) => {
+    const btn = !withButton || i !== next ? '' : st.act
       ? `<button type="button" class="btn sm primary" data-act="${esc(st.act)}">${esc(st.btn)}</button>`
       : `<button type="button" class="btn sm primary" data-act="goto" data-route="${esc(st.route)}">${esc(st.btn)}</button>`;
     return `<li class="${done[i] ? 'done' : ''}">
@@ -261,11 +266,16 @@ function setupGuideHtml(counts, role) {
         <span class="setup-text"><b>${esc(st.label)}</b><span class="muted small">${esc(st.why)}</span></span>
         ${done[i] ? '<span class="chip green xs">Done</span>' : btn}
       </li>`;
-  }).join('');
+  };
+  const nextRow = next >= 0 ? rowHtml(SETUP_STEPS[next], next, true) : '';
+  const allRows = SETUP_STEPS.map((st, i) => rowHtml(st, i, false)).join('');
   return `<section class="card card-pad setup-guide" aria-labelledby="setup-h">
     <div class="card-head"><h2 id="setup-h">Getting started</h2><span class="chip grey">${doneCount} of ${SETUP_STEPS.length} done</span>
       <div class="spacer"></div><button type="button" class="btn sm ghost" data-act="setup-hide">Hide</button></div>
-    <ol class="setup-steps">${rows}</ol>
+    <ol class="setup-steps">${nextRow}</ol>
+    <details class="setup-more"><summary class="muted small">All ${SETUP_STEPS.length} steps</summary>
+      <ol class="setup-steps" style="margin-top:12px">${allRows}</ol>
+    </details>
   </section>`;
 }
 
@@ -414,7 +424,7 @@ RE.views.visits = async () => {
 RE.views.properties = async () => {
   const b = await api('/api/v1/properties');
   return workspacePage('Listings', '',
-    `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet.</div>'}</div>`);
+    `<div class="grid g-3">${(b.properties || b.items || []).map(p => `<article class="card card-pad">${icon('building')}<h2 style="margin-top:12px">${esc(p.title)}</h2><p class="muted small">${esc(p.city)} · ${esc(p.type || p.category || '')}</p><div class="num b" style="margin:12px 0">${fmtMoney(p.price, false)}</div><a class="btn sm" href="#/units/${encodeURIComponent(p.id)}" data-nav>View units ${icon('arrowRight')}</a></article>`).join('') || '<div class="empty">No listings yet. Add your first project, then add its plots or flats.</div>'}</div>`, addButtonHtml('new-listing', 'Add a listing'));
 };
 RE.views.units = async params => {
   const b = await api('/api/v1/properties');
@@ -424,7 +434,7 @@ RE.views.units = async params => {
   RE.state.unitRows = data.units || [];
   return workspacePage('Plots & flats', '',
     `<div class="row wrap" style="margin-bottom:16px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
-    <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no units.</div>'}</div>`);
+    <div class="unit-matrix">${(data.units || []).map(u => `<article class="unit-tile ${esc(u.status)}"><h2>${esc(u.unit_no || u.id)}</h2>${stageChip(u.status)}<div class="num b" style="margin:10px 0">${fmtMoney(u.price, false)}</div><div class="muted xs">${esc(u.area_sqft || '—')} sq ft · ${esc(u.facing || '')}</div><div class="row wrap" style="margin-top:12px">${['available','blocked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="block">48h hold</button><button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="book">Book</button>` : ''}${['blocked','booked'].includes(u.status) ? `<button class="btn sm" data-act="unit-transaction" data-id="${esc(u.id)}" data-op="release">Release</button>` : ''}</div></article>`).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`, pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
 };
 RE.actions['unit-transaction'] = async el => {
   const op = el.dataset.op;
@@ -540,4 +550,154 @@ RE.actions['form:partner-pay'] = async (payload,form) => {
     await api('/api/v1/cp/payouts/' + encodeURIComponent(payload.id) + '/pay',{method:'POST',body:{reference:payload.reference}});
     closeModal(); toast('Payout reconciled','ok'); await route({force:true});
   } catch (_) { button.disabled = false; }
+};
+
+/* ---------- Add a listing, and add a plot or flat ----------
+   The new app had no way to add either. The listing form is built from GET /api/v1/taxonomy,
+   the same catalogue the server checks against, so the server stays the only place that
+   decides which fields are required. */
+let LISTING_TAX = null;
+let LISTING_CAT = null;
+let LISTING_FIELDS = {};
+
+function addButtonHtml(act, label, property = '') {
+  return `<div class="actions"><button type="button" class="btn primary" data-act="${esc(act)}"${property ? ` data-property="${esc(property)}"` : ''}>${icon('plus')}${esc(label)}</button></div>`;
+}
+
+async function taxonomyCatalogue() {
+  if (!LISTING_TAX) LISTING_TAX = await api('/api/v1/taxonomy');
+  return LISTING_TAX;
+}
+
+function listingFieldHtml(f) {
+  const id = 'lf_' + f.name;
+  const name = 'attr_' + f.name;
+  const label = `${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}${f.required ? ' *' : ''}`;
+  if (f.type === 'bool') {
+    return `<div class="field"><label class="row"><input type="checkbox" name="${name}" value="yes"> <span>${label}</span></label></div>`;
+  }
+  let input;
+  if (f.type === 'enum') {
+    input = `<select class="input" id="${id}" name="${name}"><option value="">Choose</option>${(f.options || []).map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select>`;
+  } else if (f.type === 'int' || f.type === 'float') {
+    input = `<input class="input" type="number" min="0" step="${f.type === 'int' ? '1' : 'any'}" id="${id}" name="${name}">`;
+  } else {
+    input = `<input class="input" type="text" maxlength="200" id="${id}" name="${name}"${f.type === 'multi' ? ' placeholder="comma separated"' : ''}>`;
+  }
+  return `<div class="field"><label for="${id}">${label}</label>${input}</div>`;
+}
+
+RE.actions['new-listing'] = async () => {
+  let tax;
+  try { tax = await taxonomyCatalogue(); }
+  catch (_) { return toast('Could not load the property types. Check the connection and try again.', 'err'); }
+  const cats = tax.categories;
+  modal({ title: 'Add a listing', wide: true, body: `<form data-form="new-listing" id="new-listing-form" novalidate>
+    <div class="grid g-2">
+      <div class="field"><label for="ln-title">Project or property name *</label><input class="input" id="ln-title" name="title" maxlength="160" required placeholder="Harbour View plots"></div>
+      <div class="field"><label for="ln-city">City *</label><input class="input" id="ln-city" name="city" maxlength="60" required></div>
+      <div class="field"><label for="ln-locality">Area or locality</label><input class="input" id="ln-locality" name="locality" maxlength="80"></div>
+      <div class="field"><label for="ln-cat">Kind of property *</label><select class="input" id="ln-cat">${cats.map((c) => `<option value="${esc(c.slug)}">${esc(c.label)}</option>`).join('')}</select></div>
+      <div class="field"><label for="ln-type">Type *</label><select class="input" id="ln-type" name="type"></select></div>
+      <div class="field"><label for="ln-deal">Sale or lease *</label><select class="input" id="ln-deal" name="deal_kind"></select></div>
+      <div class="field"><label for="ln-price">Price (₹) *</label><input class="input" type="number" min="0" id="ln-price" name="price" required></div>
+      <div class="field"><label for="ln-area">Size</label><div class="row"><input class="input" type="number" min="0" step="any" id="ln-area" name="area_value" style="flex:1"><select class="input" id="ln-unit" name="area_unit">${tax.area_units.map((u) => `<option value="${esc(u.unit)}">${esc(u.unit)}</option>`).join('')}</select></div></div>
+    </div>
+    <div id="ln-extra" class="grid g-2"></div>
+    <button class="btn primary block" type="submit" style="margin-top:12px">Save listing</button>
+  </form>` });
+  const catSel = document.getElementById('ln-cat');
+  const typeSel = document.getElementById('ln-type');
+  const dealSel = document.getElementById('ln-deal');
+  const unitSel = document.getElementById('ln-unit');
+  const extra = document.getElementById('ln-extra');
+  const paint = () => {
+    const cat = cats.find((c) => c.slug === catSel.value) || cats[0];
+    LISTING_CAT = cat;
+    typeSel.innerHTML = cat.types.map((t) => `<option value="${esc(t.slug)}">${esc(t.label)}</option>`).join('');
+    dealSel.innerHTML = cat.deal_kinds.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    unitSel.value = cat.slug === 'land' ? 'acre' : 'sqft';
+    LISTING_FIELDS = Object.fromEntries(cat.fields.map((f) => [f.name, f]));
+    // Only what the server requires is shown first. Everything else waits under "More details".
+    const required = cat.fields.filter((f) => f.required);
+    const optional = cat.fields.filter((f) => !f.required);
+    extra.innerHTML = required.map(listingFieldHtml).join('') + (optional.length
+      ? `<details class="more-details" style="grid-column:1 / -1"><summary>More details (optional, ${optional.length})</summary><div class="grid g-2" style="margin-top:10px">${optional.map(listingFieldHtml).join('')}</div></details>`
+      : '');
+  };
+  catSel.addEventListener('change', paint);
+  paint();
+};
+
+RE.actions['form:new-listing'] = async (payload, form) => {
+  const cat = LISTING_CAT;
+  if (!cat) return toast('Open the form again.', 'err');
+  const attributes = {};
+  for (const [key, raw] of Object.entries(payload)) {
+    if (!key.startsWith('attr_')) continue;
+    const f = LISTING_FIELDS[key.slice(5)];
+    if (!f || raw === '' || raw == null) continue;
+    if (f.type === 'bool') attributes[f.name] = raw === 'yes';
+    else if (f.type === 'int' || f.type === 'float') attributes[f.name] = Number(raw);
+    else if (f.type === 'multi') attributes[f.name] = String(raw).split(',').map((v) => v.trim()).filter(Boolean);
+    else attributes[f.name] = String(raw).trim();
+  }
+  for (const f of cat.fields) if (f.type === 'bool' && !(f.name in attributes)) attributes[f.name] = false;
+  const body = {
+    title: (payload.title || '').trim(),
+    city: (payload.city || '').trim(),
+    locality: (payload.locality || '').trim(),
+    category: cat.slug,
+    type: payload.type,
+    deal_kind: payload.deal_kind,
+    pricing: { basis: (cat.default_price_basis || {})[payload.deal_kind] || 'total', amount: Number(payload.price || 0) },
+    attributes,
+  };
+  if (payload.area_value) body.area = { value: Number(payload.area_value), unit: payload.area_unit };
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api('/api/v1/properties', { method: 'POST', body });
+    closeModal(); toast('Listing saved', 'ok'); await refreshView();
+  } catch (e) {
+    button.disabled = false;
+    toast(e.message || 'Could not save the listing', 'err');
+  }
+};
+
+RE.actions['new-unit'] = async (el) => {
+  const b = await api('/api/v1/properties');
+  const props = b.properties || b.items || [];
+  if (!props.length) return toast('Add a listing first.', 'err');
+  const pre = (el && el.dataset && el.dataset.property) || props[0].id;
+  modal({ title: 'Add a plot or flat', body: `<form data-form="new-unit" novalidate>
+    <div class="field"><label for="un-prop">Listing *</label><select class="input" id="un-prop" name="property_id">${props.map((p) => `<option value="${esc(p.id)}" ${p.id === pre ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}</select></div>
+    <div class="grid g-2">
+      <div class="field"><label for="un-no">Plot or flat number *</label><input class="input" id="un-no" name="unit_no" maxlength="16" required placeholder="A-12"></div>
+      <div class="field"><label for="un-floor">Floor (flats only)</label><input class="input" type="number" min="0" max="60" id="un-floor" name="floor"></div>
+      <div class="field"><label for="un-area">Size (sq ft)</label><input class="input" type="number" min="0" id="un-area" name="area_sqft"></div>
+      <div class="field"><label for="un-price">Price (₹)</label><input class="input" type="number" min="0" id="un-price" name="price"></div>
+      <div class="field"><label for="un-facing">Facing</label><input class="input" id="un-facing" name="facing" maxlength="12" placeholder="East"></div>
+    </div>
+    <button class="btn primary block" type="submit">Save plot or flat</button>
+  </form>` });
+};
+
+RE.actions['form:new-unit'] = async (payload, form) => {
+  const pid = payload.property_id;
+  if (!pid) return toast('Choose a listing.', 'err');
+  const body = { unit_no: (payload.unit_no || '').trim() };
+  for (const k of ['floor', 'area_sqft', 'price']) {
+    if (payload[k] !== '' && payload[k] != null) body[k] = Number(payload[k]);
+  }
+  if (payload.facing) body.facing = payload.facing.trim();
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api('/api/v1/properties/' + encodeURIComponent(pid) + '/units', { method: 'POST', body });
+    closeModal(); toast('Plot or flat saved', 'ok'); await refreshView();
+  } catch (e) {
+    button.disabled = false;
+    toast(e.message || 'Could not save the plot or flat', 'err');
+  }
 };

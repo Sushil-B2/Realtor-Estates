@@ -36,6 +36,10 @@ const ctx = {
   icon: () => '',
   fmtDate: () => 'date', fmtTime: () => 'time', fmtMoney: (v) => String(v),
   timeAgo: () => 'a while ago', STAGE_LABEL: {},
+  // core.js defines these in the browser; the Getting started card calls them.
+  // Same rank order as core.js: the owner sees every card.
+  currentRole: () => 'owner',
+  roleAllows: (minRole) => ({ viewer: 1, agent: 2, manager: 3, owner: 4, channel_partner: 0 }[minRole] || 0) <= 4,
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
@@ -57,6 +61,10 @@ ctx.RE.views.dashboard().then((page) => {
       const j = seg.indexOf('<section');
       if (j >= 0) seg = seg.slice(0, j);
       return (seg.match(/class="tq-row"/g) || []).length;
+    })(),
+    replySeeAll: (() => {
+      const i = html.indexOf('id="tq-reply"');
+      return i >= 0 && html.slice(i).includes('See all');
     })(),
   }));
 });
@@ -132,7 +140,9 @@ def test_heading_and_chip_show_the_same_total(run_dashboard):
 def test_new_leads_are_listed_under_reply_now(run_dashboard):
     got = run_dashboard(_fixture(2, 3, []))
     assert got["reply"] == 5
-    assert got["replyRows"] == 5
+    # Today shows the top 3 rows of each queue; the rest sit behind "See all 5".
+    assert got["replyRows"] == 3
+    assert got["replySeeAll"] is True
 
 
 def test_source_has_one_total_and_no_separate_new_leads_section():

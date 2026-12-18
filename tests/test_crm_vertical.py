@@ -271,9 +271,13 @@ def test_commission_defaults_and_validation():
 def _deal_and_property(owner):
     pipeline = owner.call("GET", "/api/v1/pipeline")[1]
     rows = [d for stage in pipeline["columns"].values() for d in stage]
-    deal = rows[0]
-    detail = owner.call("GET", f"/api/v1/deals/{deal['id']}")[1]
-    return detail["deal"], detail
+    # A deal made by moving a contact (see test_contact_stage_creates_deal) has no property yet,
+    # so take the first deal that does have one.
+    for row in rows:
+        detail = owner.call("GET", f"/api/v1/deals/{row['id']}")[1]
+        if detail["deal"].get("property_id"):
+            return detail["deal"], detail
+    raise AssertionError("no deal in the demo workspace has a property")
 
 
 def test_summary_endpoint_returns_the_desk_numbers(owner):

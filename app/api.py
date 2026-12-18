@@ -2425,9 +2425,21 @@ def contacts_patch(ctx: Ctx) -> dict:
     else:
         raise ApiError(409, "CONFLICT_RETRY", "Another change to this contact was saved at the same moment. Send it again.")
     if "stage" in patch:
-        for d in ctx.store.all("deals", ctx.tid):
-            if d.get("contact_id") == cid:
-                ctx.store.update("deals", ctx.tid, d["id"], {"stage": patch["stage"]})
+        linked = [d for d in ctx.store.all("deals", ctx.tid) if d.get("contact_id") == cid]
+        for d in linked:
+            ctx.store.update("deals", ctx.tid, d["id"], {"stage": patch["stage"]})
+        # A buyer who moves past "New" gets a deal, so the Deal board shows the move.
+        # Before this, nothing created a deal and the board stayed empty.
+        if not linked and patch["stage"] not in ("new", vt.LOST):
+            ctx.store.insert("deals", ctx.tid, {
+                "title": f"{(updated.get('name') or 'Buyer')[:60]} · {(updated.get('requirement') or 'property')[:80]}",
+                "contact_id": cid,
+                "stage": patch["stage"],
+                "value": int(updated.get("budget_max") or 0),
+                "probability": 0,
+                "owner_id": ctx.user.get("id", ""),
+                "created_at": now(),
+            }, prefix="dl")
     ctx.audit("contact.updated", cid, {"fields": changed})
     return {"contact": out_contact(updated, ctx)}
 
@@ -2878,9 +2890,10 @@ def properties_create(ctx: Ctx) -> dict:
         "docs": ctx.body.get("docs") if isinstance(ctx.body.get("docs"), list) else [],
         "source": "manual",
         **clean,
+        # The Listings page reads these two flat fields. Store them, or the card shows ₹0.
+        "price": clean["pricing"]["amount"],
+        "size_sqft": (clean["area"] or {}).get("sqft"),
     }, prefix="prp")
-    prop["price"] = clean["pricing"]["amount"]
-    prop["size_sqft"] = (clean["area"] or {}).get("sqft")
     ctx.audit("property.created", prop["id"],
               {"category": clean["category"], "type": clean["type"], "deal_kind": clean["deal_kind"]})
     return {"property": _property_card(prop)}
