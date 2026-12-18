@@ -701,3 +701,33 @@ RE.actions['form:new-unit'] = async (payload, form) => {
     toast(e.message || 'Could not save the plot or flat', 'err');
   }
 };
+
+/* ---------- 1.45.2: one page per menu, with switches for the older pages ----------
+   "Automations & AI" holds AI helpers, Automations and the AI test lab.
+   "Social posts" holds Posts and Ideas (the old Research page). Each older page keeps
+   its own route, so bookmarks and buttons that go to them still work. */
+const AI_SECTIONS = [['automation', 'Automations'], ['agents', 'AI helpers'], ['ailab', 'AI test lab']];
+const SOCIAL_SECTIONS = [['social', 'Posts'], ['research', 'Ideas']];
+function sectionSwitchHtml(group, sections, active) {
+  return `<div class="seg" role="tablist" aria-label="Sections in this menu" style="margin:0 0 14px">${sections.map(([id, label]) =>
+    `<button type="button" role="tab" class="seg-btn${id === active ? ' on' : ''}" aria-selected="${id === active ? 'true' : 'false'}" data-act="switch-section" data-group="${group}" data-section="${id}">${label}</button>`).join('')}</div>`;
+}
+RE.actions['switch-section'] = (el) => {
+  RE.state.sections = { ...(RE.state.sections || {}), [el.dataset.group]: el.dataset.section };
+  route({ force: true });
+};
+const originalAutomationView = RE.views.automation;
+RE.views.automation = async () => {
+  const sec = (RE.state.sections && RE.state.sections.ai) || 'automation';
+  const page = sec === 'agents' ? await RE.views.agents()
+    : sec === 'ailab' ? await RE.views.ailab()
+      : await originalAutomationView();
+  return { ...page, html: sectionSwitchHtml('ai', AI_SECTIONS, sec) + page.html };
+};
+const originalSocialView = RE.views.social;
+RE.views.social = async () => {
+  const sec = (RE.state.sections && RE.state.sections.social) || 'social';
+  const page = sec === 'research' ? await RE.views.research() : await originalSocialView();
+  return { ...page, html: sectionSwitchHtml('social', SOCIAL_SECTIONS, sec) + page.html };
+};
+

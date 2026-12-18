@@ -519,7 +519,7 @@ def test_the_team_screen_has_department_permissions_and_the_permission_table():
     root = Path(__file__).resolve().parents[1] / "web" / "js"
     plat = (root / "views-platform.js").read_text(encoding="utf-8")
     for needle in ('data-act="change-department"', "'/access', { method: 'PATCH'",
-                   'data-act="member-perms"', "save-member-perms", 'name="department"',
+                   'data-act="member-action"', "save-member-perms", 'name="department"',
                    "'/api/v1/tenant/permissions', { method: 'PUT'", 'data-act="save-perm-table"'):
         assert needle in plat, needle
     assert 'value="admin"' not in plat and "option value=\"admin\"" not in plat

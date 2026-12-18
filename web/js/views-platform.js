@@ -1414,14 +1414,14 @@ RE.views.owner = async () => {
           <div class="right"><button class="btn sm primary" data-act="invite-user">${icon('plus')}Invite</button></div></div>
         <div class="table-wrap"><table class="data">
           <thead><tr><th>Person</th><th>Role</th><th>Department</th><th>Two-step sign-in</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody>${users.users.map((u) => `<tr><td><div class="cell-strong">${esc(u.name)}</div><div class="cell-sub">${esc(u.email)}</div></td>
+          <tbody>${users.users.map((u) => `<tr><td><div class="cell-strong">${esc(u.name)}${u.active === false ? ' <span class="chip grey xs">Deactivated</span>' : ''}</div><div class="cell-sub">${esc(u.email)}</div></td>
             <td>${u.role === 'channel_partner' ? `<span class="chip grey" title="Partner accounts use the partner portal. Manage them under Marketing → Partners.">Channel partner</span>` : `<select class="input" style="min-width:130px;padding:6px 8px;font-size:13px" data-act="change-role" data-id="${esc(u.id)}" aria-label="Role for ${esc(u.name)}">
               ${['owner', 'manager', 'agent', 'viewer'].map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_WORDS[r]}</option>`).join('')}
             </select>`}</td>
             <td>${u.role === 'channel_partner' ? '—' : `<select class="input" style="min-width:120px;padding:6px 8px;font-size:13px" data-act="change-department" data-id="${esc(u.id)}" aria-label="Department for ${esc(u.name)}">${u.department ? '' : '<option value="" disabled selected>Not set</option>'}${DEPARTMENT_OPTIONS.map(([id, label]) => `<option value="${id}" ${id === u.department ? 'selected' : ''}>${label}</option>`).join('')}</select>`}</td>
             <td>${u.mfa_enabled ? '<span class="chip green xs">on</span>' : '<span class="chip amber xs">off</span>'}</td>
             <td class="small muted">${timeAgo(u.last_login)}</td>
-            <td>${u.role === 'channel_partner' ? '' : `<button class="btn sm ghost" data-act="member-perms" data-id="${esc(u.id)}">Permissions</button> `}${u.role === 'channel_partner' || u.id === (RE.state.me && RE.state.me.user && RE.state.me.user.id) ? '' : `<button class="btn sm ghost" data-act="send-member-reset" data-id="${esc(u.id)}" data-name="${esc(u.name)}">Send reset link</button> <button class="btn sm ghost" data-act="cancel-member-reset" data-id="${esc(u.id)}">Cancel reset link</button> `}<button class="btn sm ghost" data-act="deactivate-user" data-id="${esc(u.id)}" data-active="${u.active ? 'false' : 'true'}">${u.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody>
+            <td class="act-cell">${memberActionsHtml(u, RE.state.me && RE.state.me.user && RE.state.me.user.id)}</td></tr>`).join('')}</tbody>
         </table></div>
       </div>
 
@@ -1618,6 +1618,66 @@ RE.actions['deactivate-user'] = async (el) => {
     toast('User access updated', 'ok');
     route();
   } catch (_) {}
+};
+
+/* One dropdown per person instead of a row of buttons. The choice runs the
+   same action as before; the list then resets so it can be used again. */
+function memberActionsHtml(u, selfId) {
+  if (u.role === 'channel_partner') return '<span class="xs muted">Managed in Marketing → Partners</span>';
+  if (u.id === selfId) return '<span class="xs muted">That is you</span>';
+  const active = u.active !== false;
+  const opts = [
+    ['perms', 'Permissions…'],
+    ['reset', 'Send reset link'],
+    ['cancel-reset', 'Cancel reset link'],
+    [active ? 'deactivate' : 'reactivate', active ? 'Deactivate' : 'Reactivate'],
+  ];
+  if (!active && u.role !== 'owner') opts.push(['remove', 'Remove permanently…']);
+  return `<select class="input act-select" data-act="member-action" data-id="${esc(u.id)}" data-name="${esc(u.name)}" data-active="${active ? 'true' : 'false'}" aria-label="Actions for ${esc(u.name)}">
+    <option value="" selected disabled>Choose an action…</option>
+    ${opts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}
+  </select>`;
+}
+
+RE.actions['member-action'] = async (el, e) => {
+  if (e) return;   // a click only opens the list; the change listener acts
+  const choice = el.value;
+  const data = { id: el.dataset.id, name: el.dataset.name, active: el.dataset.active };
+  el.value = '';
+  if (choice === 'perms') return RE.actions['member-perms']({ dataset: { id: data.id } });
+  if (choice === 'reset') return RE.actions['send-member-reset']({ dataset: { id: data.id, name: data.name } });
+  if (choice === 'cancel-reset') return RE.actions['cancel-member-reset']({ dataset: { id: data.id, name: data.name } });
+  if (choice === 'deactivate' || choice === 'reactivate') {
+    return RE.actions['deactivate-user']({ dataset: { id: data.id, active: choice === 'reactivate' ? 'true' : 'false' } });
+  }
+  if (choice === 'remove') return RE.actions['remove-member']({ dataset: { id: data.id, name: data.name } });
+};
+
+RE.actions['remove-member'] = (el) => {
+  modal({
+    title: 'Remove permanently',
+    body: `<form data-form="remove-member">
+      <input type="hidden" name="id" value="${esc(el.dataset.id)}">
+      <input type="hidden" name="name" value="${esc(el.dataset.name)}">
+      <p class="small">This removes <b>${esc(el.dataset.name)}</b> from this workspace. Their sign-in ends now and cannot be restored. Contacts and deals they created stay. To use the app again, they must be invited again.</p>
+      <label class="field"><span>Type their name to confirm</span>
+        <input class="input" name="confirm" required autocomplete="off" aria-label="Type ${esc(el.dataset.name)}'s name to confirm"></label>
+      <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button>
+        <button type="submit" class="btn danger">Remove permanently</button></div>
+    </form>`,
+  });
+};
+
+RE.actions['form:remove-member'] = async (payload, form) => {
+  const button = form.querySelector('button[type="submit"]');
+  if ((payload.confirm || '').trim() !== (payload.name || '').trim()) {
+    return toast('Type their name exactly as shown to confirm.', 'bad');
+  }
+  button.disabled = true;
+  try {
+    await api('/api/v1/tenant/users/' + encodeURIComponent(payload.id), { method: 'DELETE' });
+    closeModal(); toast('Removed permanently', 'ok'); route({ force: true });
+  } catch (_) { button.disabled = false; }
 };
 
 RE.actions['toggle-feature'] = async (el) => {

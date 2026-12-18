@@ -1253,3 +1253,8 @@ html[data-theme="dark"] .chip.brand { color: #7ab8ff; }
 .setup-mark{width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;border:1px solid currentColor;flex:none}
 .setup-text{flex:1;display:flex;flex-direction:column;min-width:160px}
 .setup-steps li.done .setup-text{opacity:.6}
+
+/* 1.45.2: team row: one action list per person, on the right */
+.act-cell { text-align: right; white-space: nowrap; }
+.act-select { min-width: 200px; padding: 6px 8px; font-size: 13px; }
+

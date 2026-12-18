@@ -1963,6 +1963,34 @@ def _check_reset_scope(ctx: Ctx, target: dict, action: str) -> None:
                        f"Only an owner can {action} an owner or a manager.")
 
 
+@route("DELETE", r"/api/v1/tenant/users/(?P<uid>[\w]+)", min_role="owner", bucket="auth")
+def tenant_user_remove(ctx: Ctx) -> dict:
+    """Owner only: permanently remove a team member who is already deactivated.
+
+    Their sessions go with them, so they cannot sign in again. Records they
+    created (contacts, deals, notes) stay in the workspace. The audit log keeps
+    the event. To bring the person back, the owner invites them again.
+    """
+    ctx.require("manage_users")
+    uid = ctx.params["uid"]
+    target = ctx.store.get("users", ctx.tid, uid)
+    if not target:
+        raise ApiError(404, "NOT_FOUND", "User not found in this workspace.")
+    if uid == ctx.user.get("id"):
+        raise ApiError(422, "VALIDATION_FAILED", "You cannot remove your own account.")
+    if target.get("role") in ("owner", "channel_partner"):
+        raise ApiError(403, "FORBIDDEN_SCOPE", "Owner and partner accounts are not removed here.")
+    if target.get("active", True):
+        raise ApiError(409, "DEACTIVATE_FIRST", "Deactivate this person first. Then you can remove them.")
+    ctx.require_step_up("user_remove", uid)
+    for row in list(ctx.store.db["sessions"]):
+        if row.get("tenant_id") == ctx.tid and row.get("user_id") == uid:
+            ctx.store.remove("sessions", ctx.tid, row["id"])
+    ctx.store.remove("users", ctx.tid, uid)
+    ctx.audit("user.removed", uid, {"role": target.get("role")})
+    return {"ok": True, "removed": uid}
+
+
 @route("POST", r"/api/v1/tenant/users/(?P<uid>[\w]+)/send-reset", min_role="manager", bucket="auth")
 def tenant_user_send_reset(ctx: Ctx) -> dict:
     """Owner or manager: email a reset link to a team member's own address.

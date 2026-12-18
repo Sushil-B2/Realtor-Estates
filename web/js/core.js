@@ -626,9 +626,10 @@ const WORKSPACES = [
     tabs: [
       { id: 'funnels', label: 'Website & forms', icon: 'globe', hint: 'Your website and the forms that bring in leads.' },
       { id: 'ads', label: 'Ads', icon: 'megaphone', hint: 'Money spent on ads, leads in, and cost per lead.' },
-      { id: 'social', label: 'Social posts', icon: 'social', hint: 'Plan posts. Nothing goes out until someone approves it.' },
+      { id: 'social', label: 'Social posts', icon: 'social', hint: 'Plan posts and ideas. Nothing goes out until someone approves it.' },
       { id: 'partners', label: 'Partners', icon: 'handshake', hint: 'Brokers who bring you buyers, and what you owe them.' },
-      { id: 'research', label: 'Research', icon: 'target', hint: 'Ideas for posts from market videos.' },
+      // 1.45.2: shown as "Ideas" inside Social posts. Route kept, so old links still work.
+      { id: 'research', label: 'Research', icon: 'target', hint: 'Ideas for posts from market videos.', hidden: true },
     ],
   },
   {
@@ -652,9 +653,10 @@ const WORKSPACES = [
       { id: 'settings', label: 'My account', icon: 'user', hint: 'Your sign-in, your devices and how the app looks.' },
       { id: 'owner', label: 'Team & billing', icon: 'crown', minRole: 'owner', hint: 'Invite people, set roles and see your plan.' },
       { id: 'integrations', label: 'Connections', icon: 'plug', minRole: 'manager', hint: 'Link WhatsApp, phone, email and other apps.' },
-      { id: 'agents', label: 'AI helpers', icon: 'bot', minRole: 'manager', hint: 'Set up the AI helpers and what they may do.' },
-      { id: 'automation', label: 'Automations', icon: 'bolt', minRole: 'manager', hint: 'Jobs that run by themselves, like follow-up reminders.' },
-      { id: 'ailab', label: 'AI test lab', icon: 'sliders', minRole: 'manager', hint: 'Try AI tools safely. Nothing is sent to anyone.' },
+      { id: 'agents', label: 'AI helpers', icon: 'bot', minRole: 'manager', hint: 'Set up the AI helpers and what they may do.', hidden: true },
+      // 1.45.2: one page. The AI helpers, automation jobs and AI test lab are switches on it.
+      { id: 'automation', label: 'Automations & AI', icon: 'bolt', minRole: 'manager', hint: 'Jobs that run by themselves, AI helpers and the AI test lab.' },
+      { id: 'ailab', label: 'AI test lab', icon: 'sliders', minRole: 'manager', hint: 'Try AI tools safely. Nothing is sent to anyone.', hidden: true },
       { id: 'security', label: 'Security', icon: 'shieldCheck', minRole: 'manager', hint: 'Safety checks, privacy rules and the record of changes.' },
     ],
   },
@@ -665,7 +667,7 @@ function isSuperAdmin() {
 }
 
 function visibleTabs(ws, role = currentRole()) {
-  return ws.tabs.filter((t) => roleAllows(t.minRole, role) && (!t.superOnly || isSuperAdmin()));
+  return ws.tabs.filter((t) => !t.hidden && roleAllows(t.minRole, role) && (!t.superOnly || isSuperAdmin()));
 }
 
 function visibleWorkspaces(role = currentRole()) {
