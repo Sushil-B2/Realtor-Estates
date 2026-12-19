@@ -71,8 +71,6 @@ ACTIONS = {
     "subaccount_suspend": {"label": "Suspend a sub-account", "ttl": TICKET_TTL},
     "subaccount_unsuspend": {"label": "Turn a sub-account back on", "ttl": TICKET_TTL},
     "payment_gateway": {"label": "Change or remove how this business takes payments", "ttl": TICKET_TTL},
-    "subscription_end": {"label": "End a workspace's subscription", "ttl": TICKET_TTL},
-    "subscription_restore": {"label": "Restore an ended workspace subscription", "ttl": TICKET_TTL},
 }
 
 

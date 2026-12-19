@@ -49,14 +49,12 @@ def billing_state(t: dict[str, Any], at: int) -> str:
 
 def block_reason(t: dict[str, Any], role: str, at: int) -> str | None:
     """Why this person may not use the business right now, or None."""
-    if not (t.get("parent_agency_tenant_id") or t.get("platform_managed")):
+    if not t.get("parent_agency_tenant_id"):
         # Own business (1.41.5): members other than owners are stopped, owners keep access.
         if t.get("suspended") and role != "owner":
             return "BUSINESS_SUSPENDED"
         return None
-    # Sold or approved by the Super Admin: the provider decides, so nobody inside is exempt.
-    if int(t.get("subscription_ended_at") or 0):
-        return "SUBSCRIPTION_ENDED"
+    # Sub-account: the parent decides, so nobody inside is exempt.
     if t.get("suspended"):
         return "BUSINESS_SUSPENDED"
     if billing_state(t, at) == "overdue":
@@ -65,9 +63,6 @@ def block_reason(t: dict[str, Any], role: str, at: int) -> str | None:
 
 
 def block_message(reason: str) -> str:
-    if reason == "SUBSCRIPTION_ENDED":
-        return ("This workspace's subscription has ended. Contact your provider to restore it. "
-                "Its data is kept for 90 days after the end.")
     if reason == "BILLING_OVERDUE":
         return ("This account is locked because a payment is more than 7 days late. "
                 "Ask your provider to record the payment.")

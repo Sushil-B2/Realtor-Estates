@@ -1393,10 +1393,8 @@ RE.views.superadmin = async () => {
   if (!isSuperAdmin()) {
     return { title: 'Super Admin', crumb: 'restricted', html: `<div class="card card-pad"><h2>Super Admin access required</h2><p class="muted small">Only the Super Admin can open this page.</p></div>` };
   }
-  const [page, list] = await Promise.all([RE.views.owner(), api('/api/v1/platform/workspaces')]);
-  RE.state.workspaces = list.workspaces || [];
-  return { ...page, title: 'Super Admin', crumb: 'every workspace on the platform · control fields only',
-    html: workspacesCard(RE.state.workspaces, RE.state.wsStatus || 'all') + page.html };
+  const page = await RE.views.owner();
+  return { ...page, title: 'Super Admin', crumb: 'workspaces you run · control fields only' };
 };
 
 /* ------------------------------ owner controls --------------------------- */
@@ -1407,13 +1405,15 @@ RE.views.owner = async () => {
   }
   // 1.42.0: only the Super Admin sells, suspends and bills workspaces (docs/01 section 11).
   const isSuper = !!me.super_admin;
-  const [tenant, users, audit, gw, prs, perms] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
+  const [tenant, users, audit, subs, gw, prs, perms] = await Promise.all([api('/api/v1/tenant'), api('/api/v1/tenant/users'), api('/api/v1/tenant/audit'),
+    isSuper ? api('/api/v1/agency/subaccounts').catch(() => ({ subaccounts: [] })) : Promise.resolve({ subaccounts: [] }),
     api('/api/v1/payment-gateway').catch(() => null),
     isSuper ? api('/api/v1/payment-requests').catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] }),
     api('/api/v1/tenant/permissions').catch(() => null)]);
   // 1.42.4: the team table and the permission-table card read these; the owner page is owner-only.
   RE.state.teamUsers = users.users || [];
   RE.state.permTable = perms;
+  const subList = (subs && subs.subaccounts) || [];
   const flags = tenant.features || {};
   return {
     title: 'Owner controls',
@@ -1430,6 +1430,7 @@ RE.views.owner = async () => {
     ${tenant.kill_switch ? `<div class="card card-pad" style="border-color:#f6cdc9;background:var(--danger-soft);margin-bottom:14px">
       <b style="color:var(--danger)">Everything is paused.</b> <span class="small">No helper or automation will send anything until you turn it back on.</span></div>` : ''}
 
+    ${isSuper ? subaccountsCard(subList) : ''}
 
     ${gw ? paymentSetupCard(gw, prs && prs.requests) : ''}
 
@@ -1716,231 +1717,42 @@ RE.actions['toggle-feature'] = async (el) => {
   } catch (_) {}
 };
 
-// 1.45.5: the Super Admin's workspace table. Every business on the platform, one row each, one
-// status (words plus colour, same colours as the plots), one Manage button. Manage lists only the
-// moves that are valid for that workspace right now. Every move calls a route that checks the role,
-// and the dangerous ones ask for a fresh confirmation (step-up) first.
-const WS_FILTERS = [['all', 'All'], ['not_approved', 'Not approved'], ['active', 'Active'], ['overdue', 'Payment overdue'],
-  ['suspended', 'Suspended'], ['ended', 'Ended']];
-const WS_DATE = { day: 'numeric', month: 'short', year: 'numeric' };
-
-function wsBillingText(r) {
-  if (r.subscription_ended_at) return `Ended ${fmtDate(r.subscription_ended_at, WS_DATE)} · data kept until ${fmtDate(r.retain_until, WS_DATE)}`;
-  if (!r.managed) return 'Not approved, so no plan yet';
-  if (r.billing_state === 'complimentary') return 'Free access';
-  if (r.billing_state === 'not_set') return 'No payment date yet';
-  if (r.billing_state === 'grace') return `Due ${fmtDate(r.billing_paid_until, WS_DATE)} · 7-day grace`;
-  if (r.billing_state === 'overdue') return `Due ${fmtDate(r.billing_paid_until, WS_DATE)} · locked`;
-  return `Paid until ${fmtDate(r.billing_paid_until, WS_DATE)}`;
-}
-
-function workspacesCard(rows, status) {
-  const counts = rows.reduce((a, r) => { a[r.status] = (a[r.status] || 0) + 1; return a; }, {});
-  const chips = WS_FILTERS.map(([k, l]) => {
-    const n = k === 'all' ? rows.length : (counts[k] || 0);
-    const on = k === status;
-    return `<button type="button" class="filter-chip${on ? ' is-on' : ''}" data-act="ws-filter" data-status="${k}" aria-pressed="${on}">${esc(l)} <b>${n}</b></button>`;
+// 1.41.9: the providing business controls its sub-accounts. A sub-account pays the provider.
+// Its team is locked if a payment is more than 7 days late. The provider can also suspend one
+// at any time. Nothing is deleted; turning it back on restores access.
+function subaccountsCard(subs) {
+  const when = (ts, opts) => (ts ? fmtDate(ts, opts) : '');
+  const dateOpts = { day: 'numeric', month: 'short', year: 'numeric' };
+  const rows = subs.map((s) => {
+    const chip = s.suspended
+      ? '<span class="chip red">Suspended by you</span>'
+      : s.block_reason === 'BILLING_OVERDUE' ? '<span class="chip red">Locked: payment over 7 days late</span>'
+      : s.billing_state === 'grace' ? '<span class="chip amber">Payment late: 7-day grace</span>'
+      : s.billing_state === 'not_set' ? '<span class="chip grey">No payment date yet</span>'
+      : '<span class="chip green">Paid</span>';
+    const until = s.billing_paid_until ? `Paid until ${when(s.billing_paid_until, dateOpts)}` : 'Record the first payment to set a date';
+    const reason = s.suspended_reason ? ` · Reason: ${esc(s.suspended_reason)}` : '';
+    const action = s.suspended
+      ? `<button class="btn primary" data-act="sub-unsuspend" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Turn back on</button>`
+      : `<button class="btn danger" data-act="sub-suspend-open" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Suspend…</button>`;
+    return `<li style="padding:12px 0;border-bottom:1px solid var(--line)">
+      <div><b>${esc(s.name)}</b> ${chip}</div>
+      <div class="small muted">${esc(until)}${reason}</div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-act="sub-request-open" data-id="${esc(s.tenant_id)}" data-name="${esc(s.name)}">Send payment page</button>
+        <button class="btn" data-act="sub-pay" data-id="${esc(s.tenant_id)}">Record payment (+1 month)</button>${action}
+      </div></li>`;
   }).join('');
-  const body = rows.map((r) => `<tr data-ws-row data-status="${esc(r.status)}" data-name="${esc(r.name.toLowerCase())}"${status !== 'all' && r.status !== status ? ' hidden' : ''}>
-      <td><b>${esc(r.name)}</b><div class="small muted">${esc(r.slug)}</div></td>
-      <td>${esc(r.plan || '—')}</td>
-      <td><span class="chip ${esc(r.status_tone)}">${esc(r.status_label)}</span></td>
-      <td class="small">${esc(wsBillingText(r))}</td>
-      <td>${r.users_active} of ${r.users_total}</td>
-      <td class="right"><button type="button" class="btn sm" data-act="ws-manage" data-id="${esc(r.tenant_id)}" aria-label="Manage ${esc(r.name)}">Manage</button></td>
-    </tr>`).join('');
-  return `<section class="card card-pad" style="margin-bottom:14px" aria-labelledby="ws-h">
-    <h2 id="ws-h" style="margin:0 0 6px">Workspaces</h2>
-    <p class="small muted" style="margin:0 0 12px">Every business that uses the CRM. Manage approves a new one, sets its plan, records payments, suspends or restores it, or ends its subscription. Data is kept 90 days after an ending.</p>
-    <div class="ws-toolbar">
-      <div class="filter-chips" role="group" aria-label="Show workspaces by status">${chips}</div>
-      <input class="input" id="ws-search" type="search" placeholder="Search by name" aria-label="Search workspaces by name">
-    </div>
-    ${rows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Workspace</th><th>Plan</th><th>Status</th><th>Billing</th><th>Users</th><th>Manage</th></tr></thead><tbody>${body}</tbody></table></div>
-      <p class="empty" id="ws-empty" hidden>No workspace matches. Clear the search or choose All.</p>` : '<div class="empty">No workspaces yet. A business shows here when it signs up, or when you add one.</div>'}
+  return `<section class="card card-pad" style="margin-bottom:14px" aria-labelledby="sub-h">
+    <h2 id="sub-h" style="margin:0 0 6px">Workspaces you sell the CRM to</h2>
+    <p class="small muted" style="margin:0 0 10px">Only the Super Admin can suspend, restore or bill a workspace. Each workspace pays you. If its payment is more than 7 days late, the whole workspace is locked until a payment is recorded. Each workspace's owner runs its own team.</p>
+    ${subs.length ? `<ul class="plain-list" style="margin:0">${rows}</ul>` : '<p class="small muted">No sub-accounts yet.</p>'}
   </section>`;
 }
-
-function applyWorkspaceFilter() {
-  const status = RE.state.wsStatus || 'all';
-  const q = (document.getElementById('ws-search')?.value || '').trim().toLowerCase();
-  let shown = 0;
-  document.querySelectorAll('[data-ws-row]').forEach((tr) => {
-    const ok = (status === 'all' || tr.dataset.status === status) && (!q || tr.dataset.name.includes(q));
-    tr.hidden = !ok;
-    if (ok) shown++;
-  });
-  const empty = document.getElementById('ws-empty');
-  if (empty) empty.hidden = shown > 0;
-}
-document.addEventListener('input', (e) => { if (e.target && e.target.id === 'ws-search') applyWorkspaceFilter(); });
-
-RE.actions['ws-filter'] = (el) => {
-  RE.state.wsStatus = el.dataset.status;
-  document.querySelectorAll('.filter-chip').forEach((b) => {
-    const on = b === el;
-    b.classList.toggle('is-on', on);
-    b.setAttribute('aria-pressed', String(on));
-  });
-  applyWorkspaceFilter();
-};
-
-RE.actions['ws-manage'] = (el) => {
-  const r = (RE.state.workspaces || []).find((w) => w.tenant_id === el.dataset.id);
-  if (!r) return toast('Reload the page, then try again.', 'bad');
-  const id = esc(r.tenant_id);
-  const name = esc(r.name);
-  const btn = (act, label, cls = 'btn') => `<button type="button" class="${cls}" data-act="${act}" data-id="${id}" data-name="${name}">${label}</button>`;
-  const open = !r.subscription_ended_at;
-  const moves = [];
-  if (open && !r.managed) moves.push(btn('ws-approve-open', 'Approve and set plan…', 'btn primary'));
-  if (open && r.managed) {
-    moves.push(btn('ws-plan-open', 'Change plan…'));
-    moves.push(btn('sub-pay', 'Record payment (+1 month)'));
-    moves.push(btn('sub-request-open', 'Send payment page'));
-    moves.push(btn('ws-free-open', 'Give free access…'));
-    moves.push(btn('ws-discount-open', 'Give a discount…'));
-  }
-  if (open && r.suspended) moves.push(btn('sub-unsuspend', 'Restore access (turn back on)', 'btn primary'));
-  if (open && !r.suspended) moves.push(btn('sub-suspend-open', 'Suspend…', 'btn danger'));
-  if (open) moves.push(btn('ws-end-open', 'End subscription…', 'btn danger'));
-  if (!open && r.retain_until > Date.now() / 1000) moves.push(btn('ws-restore', 'Restore subscription', 'btn primary'));
-  modal({
-    title: r.name,
-    body: `<p class="small muted" style="margin-top:0"><span class="chip ${esc(r.status_tone)}">${esc(r.status_label)}</span> ${esc(wsBillingText(r))}</p>
-      <p class="small muted">Only the moves that apply now are listed.</p>
-      <div class="ws-actions">${moves.join('') || '<p class="small muted">No moves are open for this workspace.</p>'}</div>`,
-    foot: '<button type="button" class="btn" data-act="close-modal">Close</button>',
-  });
-};
-
-function planSelect(plans) {
-  return `<div class="field"><label for="ws-plan">Plan</label>
-    <select class="input" id="ws-plan" name="plan_id" required>${plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.currency)} ${esc((p.amount_minor / 100).toLocaleString('en-IN'))} / ${esc(p.cycle)}</option>`).join('')}</select></div>`;
-}
-
-async function billingPlans() {
-  const bill = await api('/api/v1/platform/billing').catch(() => ({ plans: [] }));
-  return bill.plans || [];
-}
-
-RE.actions['ws-approve-open'] = async (el) => {
-  const plans = await billingPlans();
-  if (!plans.length) {
-    return modal({ title: 'Add a plan first', body: '<p>Add at least one plan in Billing plans, then approve this workspace.</p>',
-      foot: '<button type="button" class="btn" data-act="close-modal">OK</button>' });
-  }
-  modal({
-    title: `Approve ${el.dataset.name}`,
-    body: `<p class="small muted" style="margin-top:0">Approving puts this workspace on a plan and starts its first paid period. Its team keeps working while it is paid.</p>
-      <form data-form="ws-approve" data-id="${esc(el.dataset.id)}" class="stack-form">
-        ${planSelect(plans)}
-        <div class="field"><label for="ws-months">First period</label>
-          <select class="input" id="ws-months" name="months"><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></div>
-        <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Approve</button></div>
-      </form>`,
-  });
-};
-
-RE.actions['form:ws-approve'] = async (payload, form) => {
-  try {
-    await api(`/api/v1/platform/workspaces/${encodeURIComponent(form.dataset.id)}/approve`,
-      { method: 'POST', body: { plan_id: payload.plan_id, months: Number(payload.months) } });
-    closeModal(); toast('Approved. The workspace is on its plan.', 'ok'); route();
-  } catch (_) {}
-};
-
-RE.actions['ws-plan-open'] = async (el) => {
-  const plans = await billingPlans();
-  if (!plans.length) return toast('Add at least one plan in Billing plans first.', 'bad');
-  modal({
-    title: `Change plan for ${el.dataset.name}`,
-    body: `<form data-form="ws-plan" data-id="${esc(el.dataset.id)}" class="stack-form">
-        ${planSelect(plans)}
-        <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Save plan</button></div>
-      </form>`,
-  });
-};
-
-RE.actions['form:ws-plan'] = async (payload, form) => {
-  try {
-    await api(`/api/v1/platform/workspaces/${encodeURIComponent(form.dataset.id)}/plan`, { method: 'POST', body: { plan_id: payload.plan_id } });
-    closeModal(); toast('Plan saved.', 'ok'); route();
-  } catch (_) {}
-};
-
-// Free access and discounts change what is paid, so the exact workspace name must be typed (server checks it too).
-function wsConfirmField(name) {
-  return `<div class="field"><label for="ws-confirm">Type the workspace name to confirm: <b>${esc(name)}</b></label>
-    <input class="input" id="ws-confirm" name="confirm" autocomplete="off" required></div>`;
-}
-
-RE.actions['ws-free-open'] = (el) => modal({
-  title: `Free access for ${el.dataset.name}`,
-  body: `<form data-form="ws-free" data-id="${esc(el.dataset.id)}" class="stack-form">
-      <p class="small muted" style="margin-top:0">While it lasts, this workspace pays nothing. Leave days empty for no end date.</p>
-      <div class="field"><label for="ws-days">Days (optional)</label><input class="input" id="ws-days" name="days" type="number" min="1" max="3650" inputmode="numeric"></div>
-      <div class="field"><label for="ws-free-reason">Why? (at least 10 characters)</label><textarea class="input" id="ws-free-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
-      ${wsConfirmField(el.dataset.name)}
-      <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Give free access</button></div>
-    </form>`,
-});
-
-RE.actions['form:ws-free'] = async (payload, form) => {
-  try {
-    await api(`/api/v1/agency/subaccounts/${encodeURIComponent(form.dataset.id)}/complimentary`,
-      { method: 'POST', body: { reason: payload.reason, days: payload.days || '', confirm: payload.confirm } });
-    closeModal(); toast('Free access saved.', 'ok'); route();
-  } catch (_) {}
-};
-
-RE.actions['ws-discount-open'] = (el) => modal({
-  title: `Discount for ${el.dataset.name}`,
-  body: `<form data-form="ws-discount" data-id="${esc(el.dataset.id)}" class="stack-form">
-      <div class="field"><label for="ws-percent">Percent off the plan price (1 to 99)</label><input class="input" id="ws-percent" name="percent" type="number" min="1" max="99" inputmode="numeric" required></div>
-      <div class="field"><label for="ws-disc-reason">Why? (at least 10 characters)</label><textarea class="input" id="ws-disc-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
-      ${wsConfirmField(el.dataset.name)}
-      <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Save discount</button></div>
-    </form>`,
-});
-
-RE.actions['form:ws-discount'] = async (payload, form) => {
-  try {
-    await api(`/api/v1/agency/subaccounts/${encodeURIComponent(form.dataset.id)}/discount`,
-      { method: 'POST', body: { percent: Number(payload.percent), reason: payload.reason, confirm: payload.confirm } });
-    closeModal(); toast('Discount saved.', 'ok'); route();
-  } catch (_) {}
-};
-
-RE.actions['ws-end-open'] = (el) => modal({
-  title: `End subscription for ${el.dataset.name}?`,
-  body: `<form data-form="ws-end" data-id="${esc(el.dataset.id)}" data-name="${esc(el.dataset.name)}" class="stack-form">
-      <p>Everyone in <b>${esc(el.dataset.name)}</b> is locked out now. Its data is kept for 90 days, and you can restore the subscription in that time. After 90 days it cannot be restored.</p>
-      <div class="field"><label for="ws-end-reason">Why? (at least 10 characters)</label><textarea class="input" id="ws-end-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
-      <div class="field"><label for="ws-end-typed">Type the workspace name to confirm: <b>${esc(el.dataset.name)}</b></label><input class="input" id="ws-end-typed" name="typed_name" autocomplete="off" required></div>
-      <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Keep it on</button><button type="submit" class="btn danger">End subscription</button></div>
-    </form>`,
-});
-
-RE.actions['form:ws-end'] = async (payload, form) => {
-  try {
-    await api(`/api/v1/platform/workspaces/${encodeURIComponent(form.dataset.id)}/end`,
-      { method: 'POST', body: { reason: payload.reason, typed_name: payload.typed_name } });
-    closeModal(); toast(`${form.dataset.name} has ended. Its data is kept for 90 days.`, 'err'); route();
-  } catch (_) {}
-};
-
-RE.actions['ws-restore'] = async (el) => {
-  try {
-    await api(`/api/v1/platform/workspaces/${encodeURIComponent(el.dataset.id)}/restore-subscription`, { method: 'POST', body: {} });
-    closeModal(); toast(`${el.dataset.name} is restored.`, 'ok'); route();
-  } catch (_) {}
-};
 
 RE.actions['sub-pay'] = async (el) => {
   try {
     const r = await api(`/api/v1/agency/subaccounts/${encodeURIComponent(el.dataset.id)}/payments`, { method: 'POST', body: { months: 1 } });
-    closeModal();
     toast(`Payment recorded. Paid until ${fmtDate(r.billing_paid_until, { day: 'numeric', month: 'short', year: 'numeric' })}.`);
     route();
   } catch (_) {}
@@ -1949,7 +1761,6 @@ RE.actions['sub-pay'] = async (el) => {
 RE.actions['sub-unsuspend'] = async (el) => {
   try {
     await api(`/api/v1/agency/subaccounts/${encodeURIComponent(el.dataset.id)}/unsuspend`, { method: 'POST', body: {} });
-    closeModal();
     toast(`${el.dataset.name} is back on.`);
     route();
   } catch (_) {}

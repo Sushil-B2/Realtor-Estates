@@ -1040,8 +1040,6 @@ const STEPUP_LABELS = {
   subaccount_suspend: 'Suspend a sub-account',
   subaccount_unsuspend: 'Turn a sub-account back on',
   payment_gateway: 'Change or remove how this business takes payments',
-  subscription_end: 'End a workspace\'s subscription',
-  subscription_restore: 'Restore an ended workspace subscription',
 };
 
 function promptStepUp(err) {
