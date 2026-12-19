@@ -9992,14 +9992,145 @@ def _require_super_admin(ctx: Ctx) -> None:
 
 
 def _own_subaccount(ctx: Ctx) -> dict:
-    """The workspace named in the path, if the Super Admin sold it. Otherwise 404."""
+    """The workspace named in the path (1.45.5: any workspace on the platform, not only the ones
+    the root sold itself). The root tenant is never a workspace here. Otherwise 404."""
     _require_super_admin(ctx)
     tid = ctx.params["tid"]
     child = next((t for t in ctx.store.db["tenants"]
-                  if t["id"] == tid and t.get("parent_agency_tenant_id") == ctx.tid), None)
+                  if t["id"] == tid and t["id"] != ctx.tid), None)
     if not child:
-        raise ApiError(404, "NOT_FOUND", "Sub-account not found under this business.")
+        raise ApiError(404, "NOT_FOUND", "Workspace not found.")
     return child
+
+
+def _workspace_row(store, t: dict, at: int) -> dict:
+    """One workspace as the Super Admin sees it: control fields and user counts only.
+    Never names, e-mails, leads, contacts, keys or payment data."""
+    users = [u for u in _rows(store, "users") if u.get("tenant_id") == t.get("id")]
+    billing = subaccount_control.billing_state(t, at)
+    st = pa_mod.workspace_status(t, at, billing)
+    return {
+        "tenant_id": t["id"],
+        "name": str(t.get("name") or ""),
+        "slug": str(t.get("slug") or ""),
+        "plan": str(t.get("plan") or ""),
+        "plan_id": str(t.get("plan_id") or ""),
+        "status": st["key"],
+        "status_label": st["label"],
+        "status_tone": st["tone"],
+        "managed": pa_mod.is_managed(t),
+        "billing_state": billing,
+        "billing_paid_until": int(t.get("billing_paid_until") or 0),
+        "suspended": bool(t.get("suspended")),
+        "suspended_reason": str(t.get("suspended_reason") or ""),
+        "subscription_ended_at": int(t.get("subscription_ended_at") or 0),
+        "retain_until": int(t.get("retain_until") or 0),
+        "users_total": len(users),
+        "users_active": sum(1 for u in users if u.get("active", True)),
+        "created_at": int(t.get("created_at") or 0),
+    }
+
+
+def _platform_plan(ctx: Ctx) -> dict:
+    """The plan the Super Admin picked from Billing plans (by id). Refuses when none exist."""
+    plans = _tenant_record(ctx).get("billing_plans") or []
+    if not plans:
+        raise ApiError(409, "NO_PLANS", "Add at least one plan first: Billing plans.")
+    plan = next((p for p in plans if p.get("id") == str(ctx.body.get("plan_id") or "")), None)
+    if plan is None:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a plan.")
+    return plan
+
+
+@route("GET", r"/api/v1/platform/workspaces", min_role="owner")
+def platform_workspaces_list(ctx: Ctx) -> dict:
+    """Every workspace on the platform, control fields only (1.45.5, docs/01 section 11.2)."""
+    _require_super_admin(ctx)
+    at = now()
+    rows = [_workspace_row(ctx.store, t, at) for t in pa_mod.workspaces(ctx.store, ctx.tid)]
+    rows.sort(key=lambda r: r["name"].lower())
+    return {"ok": True, "workspaces": rows, "retain_days": pa_mod.RETAIN_DAYS}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/approve", min_role="owner")
+def platform_workspace_approve(ctx: Ctx) -> dict:
+    """Approve a workspace that signed up itself: put it on a plan with its first paid period."""
+    child = _own_subaccount(ctx)
+    if pa_mod.is_managed(child):
+        raise ApiError(409, "ALREADY_APPROVED", "This workspace is already on a plan. Use Change plan.")
+    plan = _platform_plan(ctx)
+    try:
+        months = int(ctx.body.get("months"))
+    except (TypeError, ValueError):
+        months = 0
+    if months not in (1, 3, 6, 12):
+        raise ApiError(422, "VALIDATION_FAILED", "Choose 1, 3, 6 or 12 months for the first period.")
+    at = now()
+    paid = subaccount_control.extend_paid_until(child, months, at)
+    saved = _save_subaccount(ctx, child["id"], {
+        "plan": plan["name"], "plan_id": plan["id"],
+        "billing_paid_until": paid, "billing_last_payment_at": at,
+    })
+    ctx.audit("platform.workspace.approved", child["id"], {"plan": plan["name"], "months": months})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/plan", min_role="owner")
+def platform_workspace_plan(ctx: Ctx) -> dict:
+    """Change the plan recorded for an approved workspace (1.45.5)."""
+    child = _own_subaccount(ctx)
+    if not pa_mod.is_managed(child):
+        raise ApiError(409, "NOT_APPROVED", "Approve this workspace first.")
+    if int(child.get("subscription_ended_at") or 0):
+        raise ApiError(409, "SUBSCRIPTION_ENDED", "The subscription has ended. Restore it first.")
+    plan = _platform_plan(ctx)
+    if child.get("plan_id") == plan["id"]:
+        raise ApiError(409, "SAME_PLAN", "The workspace is already on this plan.")
+    at = now()
+    saved = _save_subaccount(ctx, child["id"], {"plan": plan["name"], "plan_id": plan["id"]})
+    ctx.audit("platform.workspace.plan_changed", child["id"], {"plan": plan["name"]})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/end", min_role="owner")
+def platform_workspace_end(ctx: Ctx) -> dict:
+    """End a workspace's subscription. Everyone inside is locked. Data is kept 90 days (docs/01 11.2)."""
+    child = _own_subaccount(ctx)
+    if int(child.get("subscription_ended_at") or 0):
+        raise ApiError(409, "ALREADY_ENDED", "This subscription has already ended.")
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why the subscription is ending (at least 10 characters).")
+    typed = str(ctx.body.get("typed_name") or "").strip().lower()
+    if typed != str(child.get("name") or "").strip().lower():
+        raise ApiError(422, "TYPED_NAME_MISMATCH", f"Type the workspace name exactly: {child.get('name')}")
+    ctx.require_step_up("subscription_end", child["id"])
+    at = now()
+    keep_until = at + pa_mod.RETAIN_DAYS * pa_mod.DAY
+    saved = _save_subaccount(ctx, child["id"], {
+        "subscription_ended_at": at, "subscription_end_reason": reason,
+        "subscription_ended_by": ctx.user.get("email", ""), "retain_until": keep_until,
+    })
+    ctx.audit("platform.workspace.ended", child["id"], {"reason": reason, "retain_until": keep_until})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/restore-subscription", min_role="owner")
+def platform_workspace_restore(ctx: Ctx) -> dict:
+    """Restore an ended subscription, only within the 90-day retention period."""
+    child = _own_subaccount(ctx)
+    at = now()
+    ok, why = pa_mod.can_restore(child, at)
+    if not ok and why == "NOT_ENDED":
+        raise ApiError(409, "NOT_ENDED", "This subscription has not ended.")
+    if not ok:
+        raise ApiError(409, "RETENTION_PASSED", "The 90-day period has passed, so this subscription cannot be restored.")
+    ctx.require_step_up("subscription_restore", child["id"])
+    saved = _save_subaccount(ctx, child["id"], {
+        "subscription_ended_at": 0, "subscription_end_reason": "", "subscription_ended_by": "", "retain_until": 0,
+    })
+    ctx.audit("platform.workspace.restored", child["id"], {})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
 
 
 def _save_subaccount(ctx: Ctx, child_id: str, patch: dict) -> dict:
@@ -10013,7 +10144,7 @@ def _save_subaccount(ctx: Ctx, child_id: str, patch: dict) -> dict:
         row = next((r for r in ctx.store.db["tenants"] if r.get("id") == child_id), None)
         if row is not None and row.get("tenant_id") != child_id:
             row["tenant_id"] = child_id
-    saved = ctx.store.update("tenants", child_id, child_id, {**patch, "tenant_id": child_id})
+    saved = ctx.store.update("tenants", child_id, child_id, {**patch, "tenant_id": child_id, "platform_managed": True})
     if saved is None:
         raise ApiError(500, "SAVE_FAILED", "Could not save the change. Try again.")
     return saved

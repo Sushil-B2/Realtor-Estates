@@ -71,10 +71,30 @@ def test_a_user_with_the_same_id_in_another_tenant_is_not_the_super_admin():
     assert not pa.is_super_admin(st, None)
 
 
-def test_workspaces_lists_only_what_the_root_sold():
+def test_workspaces_lists_every_tenant_except_the_root():
+    # 1.45.5: a workspace that signed up itself is a workspace too, so the Super Admin can approve it
     st = FakeStore()
-    assert [t["id"] for t in pa.workspaces(st, "root")] == ["w1"]
-    assert pa.workspaces(st, "other") == []
+    assert [t["id"] for t in pa.workspaces(st, "root")] == ["w1", "other"]
+    assert "root" not in [t["id"] for t in pa.workspaces(st, "root")]
+
+
+def test_status_colours_and_words_for_each_state():
+    at = 1_000_000
+    trial = {"id": "t", "plan": "trial"}
+    assert pa.workspace_status(trial, at, "not_set") == {"key": "not_approved", "label": "Not approved yet", "tone": "blue"}
+    approved = {"id": "t", "plan": "growth", "platform_managed": True}
+    assert pa.workspace_status(approved, at, "paid")["key"] == "active"
+    assert pa.workspace_status(approved, at, "overdue")["tone"] == "red"
+    assert pa.workspace_status({**approved, "suspended": True}, at, "paid")["label"] == "Suspended"
+    assert pa.workspace_status({**approved, "subscription_ended_at": 5}, at, "paid")["tone"] == "grey"
+
+
+def test_a_restore_is_allowed_only_inside_the_90_day_period():
+    day = pa.DAY
+    ended = {"subscription_ended_at": 100, "retain_until": 100 + 90 * day}
+    assert pa.can_restore(ended, 100 + 89 * day) == (True, "")
+    assert pa.can_restore(ended, 100 + 91 * day) == (False, "RETENTION_PASSED")
+    assert pa.can_restore({}, 100) == (False, "NOT_ENDED")
 
 
 # ============================================================ Part B: live server
