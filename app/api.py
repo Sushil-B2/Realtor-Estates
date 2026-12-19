@@ -140,6 +140,8 @@ class Ctx:
         # revoke take effect on the next request rather than the next login
         self.session: dict = {}
         self.user_agent: str = str(headers.get("user-agent", ""))[:200]
+        # 0026: the support session behind this request (docs/01 section 11.5), or None
+        self.impersonation: dict | None = None
 
     # ---- identity ----
     @property
@@ -1609,6 +1611,7 @@ def auth_me(ctx: Ctx) -> dict:
     t = ctx.tenant
     return {
         "super_admin": pa_mod.is_super_admin(ctx.store, ctx.user),
+        "impersonation": _imp_view(ctx.store, ctx.impersonation) if ctx.impersonation else None,
         "user": {
             "id": ctx.user["id"],
             "name": ctx.user["name"],
@@ -9992,14 +9995,311 @@ def _require_super_admin(ctx: Ctx) -> None:
 
 
 def _own_subaccount(ctx: Ctx) -> dict:
-    """The workspace named in the path, if the Super Admin sold it. Otherwise 404."""
+    """The workspace named in the path (1.45.5: any workspace on the platform, not only the ones
+    the root sold itself). The root tenant is never a workspace here. Otherwise 404."""
     _require_super_admin(ctx)
     tid = ctx.params["tid"]
     child = next((t for t in ctx.store.db["tenants"]
-                  if t["id"] == tid and t.get("parent_agency_tenant_id") == ctx.tid), None)
+                  if t["id"] == tid and t["id"] != ctx.tid), None)
     if not child:
-        raise ApiError(404, "NOT_FOUND", "Sub-account not found under this business.")
+        raise ApiError(404, "NOT_FOUND", "Workspace not found.")
     return child
+
+
+def _workspace_row(store, t: dict, at: int) -> dict:
+    """One workspace as the Super Admin sees it: control fields and user counts only.
+    Never names, e-mails, leads, contacts, keys or payment data."""
+    users = [u for u in _rows(store, "users") if u.get("tenant_id") == t.get("id")]
+    billing = subaccount_control.billing_state(t, at)
+    st = pa_mod.workspace_status(t, at, billing)
+    return {
+        "tenant_id": t["id"],
+        "name": str(t.get("name") or ""),
+        "slug": str(t.get("slug") or ""),
+        "plan": str(t.get("plan") or ""),
+        "plan_id": str(t.get("plan_id") or ""),
+        "status": st["key"],
+        "status_label": st["label"],
+        "status_tone": st["tone"],
+        "managed": pa_mod.is_managed(t),
+        "billing_state": billing,
+        "billing_paid_until": int(t.get("billing_paid_until") or 0),
+        "suspended": bool(t.get("suspended")),
+        "suspended_reason": str(t.get("suspended_reason") or ""),
+        "subscription_ended_at": int(t.get("subscription_ended_at") or 0),
+        "retain_until": int(t.get("retain_until") or 0),
+        "users_total": len(users),
+        "users_active": sum(1 for u in users if u.get("active", True)),
+        "created_at": int(t.get("created_at") or 0),
+    }
+
+
+def _platform_plan(ctx: Ctx) -> dict:
+    """The plan the Super Admin picked from Billing plans (by id). Refuses when none exist."""
+    plans = _tenant_record(ctx).get("billing_plans") or []
+    if not plans:
+        raise ApiError(409, "NO_PLANS", "Add at least one plan first: Billing plans.")
+    plan = next((p for p in plans if p.get("id") == str(ctx.body.get("plan_id") or "")), None)
+    if plan is None:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose a plan.")
+    return plan
+
+
+@route("GET", r"/api/v1/platform/workspaces", min_role="owner")
+def platform_workspaces_list(ctx: Ctx) -> dict:
+    """Every workspace on the platform, control fields only (1.45.5, docs/01 section 11.2)."""
+    _require_super_admin(ctx)
+    at = now()
+    rows = [_workspace_row(ctx.store, t, at) for t in pa_mod.workspaces(ctx.store, ctx.tid)]
+    rows.sort(key=lambda r: r["name"].lower())
+    return {"ok": True, "workspaces": rows, "retain_days": pa_mod.RETAIN_DAYS}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/approve", min_role="owner")
+def platform_workspace_approve(ctx: Ctx) -> dict:
+    """Approve a workspace that signed up itself: put it on a plan with its first paid period."""
+    child = _own_subaccount(ctx)
+    if pa_mod.is_managed(child):
+        raise ApiError(409, "ALREADY_APPROVED", "This workspace is already on a plan. Use Change plan.")
+    plan = _platform_plan(ctx)
+    try:
+        months = int(ctx.body.get("months"))
+    except (TypeError, ValueError):
+        months = 0
+    if months not in (1, 3, 6, 12):
+        raise ApiError(422, "VALIDATION_FAILED", "Choose 1, 3, 6 or 12 months for the first period.")
+    ctx.require_step_up("workspace_approve", child["id"])
+    at = now()
+    paid = subaccount_control.extend_paid_until(child, months, at)
+    saved = _save_subaccount(ctx, child["id"], {
+        "plan": plan["name"], "plan_id": plan["id"],
+        "billing_paid_until": paid, "billing_last_payment_at": at,
+        "platform_managed": True,
+    })
+    ctx.audit("platform.workspace.approved", child["id"], {"plan": plan["name"], "months": months})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/plan", min_role="owner")
+def platform_workspace_plan(ctx: Ctx) -> dict:
+    """Change the plan recorded for an approved workspace (1.45.5)."""
+    child = _own_subaccount(ctx)
+    if not pa_mod.is_managed(child):
+        raise ApiError(409, "NOT_APPROVED", "Approve this workspace first.")
+    if int(child.get("subscription_ended_at") or 0):
+        raise ApiError(409, "SUBSCRIPTION_ENDED", "The subscription has ended. Restore it first.")
+    plan = _platform_plan(ctx)
+    if child.get("plan_id") == plan["id"]:
+        raise ApiError(409, "SAME_PLAN", "The workspace is already on this plan.")
+    ctx.require_step_up("workspace_plan", child["id"])
+    at = now()
+    saved = _save_subaccount(ctx, child["id"], {"plan": plan["name"], "plan_id": plan["id"]})
+    ctx.audit("platform.workspace.plan_changed", child["id"], {"plan": plan["name"]})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/end", min_role="owner")
+def platform_workspace_end(ctx: Ctx) -> dict:
+    """End a workspace's subscription. Everyone inside is locked. Data is kept 90 days (docs/01 11.2)."""
+    child = _own_subaccount(ctx)
+    if not pa_mod.is_managed(child):
+        raise ApiError(409, "NOT_APPROVED", "Approve this workspace first. There is no subscription to end yet.")
+    if int(child.get("subscription_ended_at") or 0):
+        raise ApiError(409, "ALREADY_ENDED", "This subscription has already ended.")
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why the subscription is ending (at least 10 characters).")
+    typed = str(ctx.body.get("typed_name") or "").strip().lower()
+    if typed != str(child.get("name") or "").strip().lower():
+        raise ApiError(422, "TYPED_NAME_MISMATCH", f"Type the workspace name exactly: {child.get('name')}")
+    ctx.require_step_up("subscription_end", child["id"])
+    at = now()
+    keep_until = at + pa_mod.RETAIN_DAYS * pa_mod.DAY
+    saved = _save_subaccount(ctx, child["id"], {
+        "subscription_ended_at": at, "subscription_end_reason": reason,
+        "subscription_ended_by": ctx.user.get("email", ""), "retain_until": keep_until,
+    })
+    ctx.audit("platform.workspace.ended", child["id"], {"reason": reason, "retain_until": keep_until})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/restore-subscription", min_role="owner")
+def platform_workspace_restore(ctx: Ctx) -> dict:
+    """Restore an ended subscription, only within the 90-day retention period."""
+    child = _own_subaccount(ctx)
+    at = now()
+    ok, why = pa_mod.can_restore(child, at)
+    if not ok and why == "NOT_ENDED":
+        raise ApiError(409, "NOT_ENDED", "This subscription has not ended.")
+    if not ok:
+        raise ApiError(409, "RETENTION_PASSED", "The 90-day period has passed, so this subscription cannot be restored.")
+    ctx.require_step_up("subscription_restore", child["id"])
+    saved = _save_subaccount(ctx, child["id"], {
+        "subscription_ended_at": 0, "subscription_end_reason": "", "subscription_ended_by": "", "retain_until": 0,
+    })
+    ctx.audit("platform.workspace.restored", child["id"], {})
+    return {"ok": True, "workspace": _workspace_row(ctx.store, saved, at)}
+
+
+# ---- 0026: support tickets and support sessions (docs/01 section 11.5) ----------------------
+# A step-up confirms the caller's own identity and changes nothing in the workspace, so it passes.
+IMPERSONATION_PASS = ("/api/v1/platform/impersonation/stop", "/api/v1/auth/logout", "/api/v1/auth/step-up")
+
+
+def _ticket_view(r: dict) -> dict:
+    return {
+        "id": r["id"], "subject": str(r.get("subject") or ""), "detail": str(r.get("detail") or ""),
+        "status": r.get("status", "open"), "created_at": int(r.get("created_at") or 0),
+        "created_by": str(r.get("created_by") or ""), "closed_at": int(r.get("closed_at") or 0),
+        "events": list(r.get("events") or []),
+    }
+
+
+def _imp_view(store, imp: dict) -> dict:
+    t = next((t for t in store.db["tenants"] if t.get("id") == imp.get("tid")), {})
+    return {
+        "workspace_id": imp.get("tid", ""), "workspace_name": str(t.get("name") or ""),
+        "ticket_id": imp.get("ticket_id", ""), "reason": imp.get("reason", ""),
+        "ticket_subject": str(((store.get("support_tickets", imp.get("tid", ""), imp.get("ticket_id", "")) or {})
+                              .get("subject")) or ""),
+        "started_at": int(imp.get("started_at") or 0), "expires_at": int(imp.get("expires_at") or 0),
+        "started_by": imp.get("started_by", ""),
+    }
+
+
+def _end_impersonation(store, session: dict, reason: str, by: str = "") -> None:
+    """Clear the support session on the Super Admin's own session row and record why it ended."""
+    imp = session.get("impersonation") or {}
+    store.update("sessions", session.get("tenant_id") or "", session["id"], {"impersonation": None})
+    session["impersonation"] = None
+    if imp.get("tid"):
+        store.audit(imp["tid"], by or imp.get("started_by", ""), "support.impersonation.ended",
+                    imp.get("ticket_id", ""), {"reason": reason})
+
+
+def _live_impersonation(store, session: dict) -> dict | None:
+    """The support session, if it is still allowed: not expired, and its ticket still open."""
+    imp = session.get("impersonation") or None
+    if not imp:
+        return None
+    at = now()
+    tid = str(imp.get("tid") or "")
+    ticket = store.get("support_tickets", tid, str(imp.get("ticket_id") or "")) if tid else None
+    if at >= int(imp.get("expires_at") or 0):
+        _end_impersonation(store, session, "expired", by="system")
+        return None
+    if not ticket or ticket.get("status") != "open":
+        _end_impersonation(store, session, "ticket_closed", by="system")
+        return None
+    return imp
+
+
+def _log_impersonated_read(store, session: dict, imp: dict, path: str) -> None:
+    """Every page a support session reads is in the workspace's audit log. Repeats within a minute are not logged twice."""
+    if path in ("/api/v1/auth/me",):
+        return  # the console polls this for the banner; it is not a page
+    last = imp.get("last_logged") or {}
+    at = now()
+    if last.get("path") == path and at - int(last.get("at") or 0) < 60:
+        return
+    store.audit(imp["tid"], imp.get("started_by", ""), "support.impersonation.viewed", path,
+                {"ticket": imp.get("ticket_id", "")})
+    upd = {**imp, "last_logged": {"path": path, "at": at}}
+    store.update("sessions", session.get("tenant_id") or "", session["id"], {"impersonation": upd})
+    session["impersonation"] = upd
+
+
+@route("GET", r"/api/v1/support/tickets", min_role="owner")
+def support_tickets_list(ctx: Ctx) -> dict:
+    rows = sorted(ctx.store.all("support_tickets", ctx.tid), key=lambda r: -int(r.get("created_at") or 0))
+    return {"ok": True, "tickets": [_ticket_view(r) for r in rows]}
+
+
+@route("POST", r"/api/v1/support/tickets", min_role="owner")
+def support_ticket_create(ctx: Ctx) -> dict:
+    """A workspace raises a ticket first. No ticket, no support session (docs/01 section 11.5)."""
+    subject = ctx.body_str("subject", 120).strip()
+    if len(subject) < 10:
+        raise ApiError(422, "VALIDATION_FAILED", "Describe the problem in the subject (at least 10 characters).")
+    detail = ctx.body_str("detail", 2000).strip()
+    row = ctx.store.insert("support_tickets", ctx.tid, {
+        "subject": subject, "detail": detail, "status": "open",
+        "created_by": ctx.user.get("email", ""), "closed_at": 0, "closed_by": "", "events": [],
+    }, prefix="tkt")
+    ctx.audit("support.ticket.opened", row["id"], {"subject": subject})
+    return {"ok": True, "ticket": _ticket_view(row)}
+
+
+@route("POST", r"/api/v1/support/tickets/(?P<tkid>[\w]+)/close", min_role="owner")
+def support_ticket_close(ctx: Ctx) -> dict:
+    """Closing the ticket ends any support session that was opened on it, at the next request."""
+    row = ctx.store.get("support_tickets", ctx.tid, ctx.params["tkid"])
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "Ticket not found.")
+    if row.get("status") == "closed":
+        raise ApiError(409, "ALREADY_CLOSED", "This ticket is already closed.")
+    saved = ctx.store.update("support_tickets", ctx.tid, row["id"], {
+        "status": "closed", "closed_at": now(), "closed_by": ctx.user.get("email", ""),
+    })
+    ctx.audit("support.ticket.closed", row["id"], {})
+    return {"ok": True, "ticket": _ticket_view(saved or row)}
+
+
+@route("GET", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/tickets", min_role="owner")
+def platform_workspace_tickets(ctx: Ctx) -> dict:
+    """The Super Admin picks a ticket here. Subject and status only, not the detail the customer wrote."""
+    child = _own_subaccount(ctx)
+    rows = sorted(ctx.store.all("support_tickets", child["id"]), key=lambda r: -int(r.get("created_at") or 0))
+    return {"ok": True, "tickets": [
+        {"id": r["id"], "subject": str(r.get("subject") or ""), "status": r.get("status", "open"),
+         "created_at": int(r.get("created_at") or 0)} for r in rows]}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/impersonate", min_role="owner")
+def platform_workspace_impersonate(ctx: Ctx) -> dict:
+    """Open a read-only support session in a workspace, on one of its open tickets (docs/01 section 11.5)."""
+    child = _own_subaccount(ctx)
+    session = ctx.session or {}
+    if not session.get("id"):
+        raise ApiError(409, "SESSION_REQUIRED", "Sign in again, then open the support session.")
+    if _live_impersonation(ctx.store, session):
+        raise ApiError(409, "IMPERSONATION_ACTIVE", "A support session is already open. Stop it first.")
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why you are opening this session (at least 10 characters).")
+    ticket_id = ctx.body_str("ticket_id", 80).strip()
+    ticket = ctx.store.get("support_tickets", child["id"], ticket_id) if ticket_id else None
+    if not ticket:
+        raise ApiError(422, "TICKET_REQUIRED", "Pick an open ticket from this workspace first. No ticket, no session.")
+    if ticket.get("status") != "open":
+        raise ApiError(409, "TICKET_CLOSED", "That ticket is closed. The workspace must raise a new one.")
+    ctx.require_step_up("impersonate_start", child["id"])
+    at = now()
+    imp = {"tid": child["id"], "ticket_id": ticket["id"], "reason": reason, "started_at": at,
+           "expires_at": at + pa_mod.IMPERSONATION_TTL, "started_by": ctx.user.get("email", ""), "last_logged": {}}
+    ctx.store.update("sessions", ctx.tid, session["id"], {"impersonation": imp})
+    session["impersonation"] = imp
+    ctx.store.audit(child["id"], imp["started_by"], "support.impersonation.started", ticket["id"],
+                    {"reason": reason, "expires_at": imp["expires_at"], "read_only": True})
+    # The Owner is told on the ticket itself (docs/01 11.5: the Owner is notified).
+    events = list(ticket.get("events") or []) + [{
+        "at": at, "by": "Super Admin",
+        "text": f"The Super Admin opened a read-only support session for 30 minutes. Reason: {reason}",
+    }]
+    ctx.store.update("support_tickets", child["id"], ticket["id"], {"events": events})
+    return {"ok": True, "impersonation": _imp_view(ctx.store, imp)}
+
+
+@route("POST", r"/api/v1/platform/impersonation/stop", min_role="owner")
+def platform_impersonation_stop(ctx: Ctx) -> dict:
+    """End the support session. Allowed while it is open (the route is not read-only-blocked)."""
+    _require_super_admin(ctx)
+    session = ctx.session or {}
+    if not (session.get("impersonation") or None):
+        raise ApiError(409, "NOT_IMPERSONATING", "No support session is open.")
+    _end_impersonation(ctx.store, session, "stopped", by=ctx.user.get("email", ""))
+    return {"ok": True, "stopped": True}
+
 
 
 def _save_subaccount(ctx: Ctx, child_id: str, patch: dict) -> dict:
@@ -11032,15 +11332,6 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
             ctx.user = users[0]
         if not ctx.user.get("active", True):
             return 403, {"error": {"code": "ACCOUNT_DISABLED", "message": "Account deactivated.", "trace_id": nid("trc")}}, {}
-        # Suspended business (1.41.5): staff sessions stop at once. Sign-out still works,
-        # and owners keep access so they can reverse it.
-        if path != "/api/v1/auth/logout":
-            _tenant_row = next((t for t in store.db["tenants"] if t["id"] == ctx.user.get("tenant_id")), {})
-            _block = subaccount_control.block_reason(_tenant_row, ctx.user.get("role", ""), now())
-            if _block:
-                return 403, {"error": {"code": _block,
-                                       "message": subaccount_control.block_message(_block),
-                                       "trace_id": nid("trc")}}, {}
         sid = claims.get("sid", "")
         if not sid:
             # tokens minted before sessions existed carried no sid; they are not
@@ -11055,7 +11346,31 @@ def _handle_inner(store: Store, method: str, path: str, query: dict, body: dict,
                 return 401, {"error": {"code": "SESSION_ENDED",
                                        "message": "This session has ended. Sign in again.", "trace_id": nid("trc")}}, {}
             sess.touch(store, ctx.session, ip=ctx.client_ip)
+        # 0026: a Super Admin support session (docs/01 section 11.5). Read-only, 30 minutes, tied to an
+        # open ticket. While it is live, the caller sees the workspace as its viewer, not as the Super Admin.
+        if neon_resolved is None and not oauth_resolved and (ctx.session or {}).get("impersonation") \
+                and path not in IMPERSONATION_PASS:
+            imp = _live_impersonation(store, ctx.session)
+            if imp:
+                if method not in ("GET", "HEAD"):
+                    return 403, {"error": {"code": "IMPERSONATION_READ_ONLY",
+                                           "message": "A support session is read-only. Changes are not allowed in it.",
+                                           "trace_id": nid("trc")}}, {}
+                ctx.impersonation = imp
+                ctx.user = {**ctx.user, "tenant_id": imp["tid"], "role": "viewer", "impersonating": True}
+                claims = {**claims, "tid": imp["tid"], "role": "viewer"}
+                ctx.claims = claims
+                _log_impersonated_read(store, ctx.session, imp, path)
         ctx.tenant = next((t for t in store.db["tenants"] if t["id"] == claims["tid"]), {})
+        # Suspended business (1.41.5): staff sessions stop at once. Sign-out still works,
+        # and owners keep access so they can reverse it. A support session is read-only, so
+        # it may look at a suspended or ended workspace (the Owner sees the reason).
+        if path != "/api/v1/auth/logout" and ctx.impersonation is None:
+            _block = subaccount_control.block_reason(ctx.tenant, ctx.user.get("role", ""), now())
+            if _block:
+                return 403, {"error": {"code": _block,
+                                       "message": subaccount_control.block_message(_block),
+                                       "trace_id": nid("trc")}}, {}
         # a workspace that demands MFA, and a session that has not enrolled one:
         # the session works, the dangerous actions do not (see Ctx.require)
         ctx.mfa_pending = bool((ctx.tenant.get("settings") or {}).get("require_mfa")) \

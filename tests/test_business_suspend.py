@@ -62,7 +62,7 @@ def test_the_screen_has_no_own_business_suspend_button():
     assert "data-act=\"suspend-business-open\"" not in js
     assert "form:suspend-business" not in js
     assert "unsuspend-business" not in js
-    assert "function subaccountsCard" in js
+    assert "function workspacesCard" in js  # 1.45.5: the sub-account card is the Super Admin workspace table
 
 
 def test_every_targeted_step_up_names_its_target(owner):

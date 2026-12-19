@@ -662,6 +662,38 @@ const WORKSPACES = [
   },
 ];
 
+// 0026: a read-only support session (docs/01 11.5). The banner shows on every page, with a Stop button.
+function renderSupportBanner() {
+  const imp = RE.state && RE.state.me && RE.state.me.impersonation;
+  let el = document.getElementById('support-banner');
+  if (!imp) { if (el) el.remove(); return; }
+  const shell = document.getElementById('shell-root');
+  if (!shell) return;
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'support-banner';
+    el.className = 'support-banner';
+    el.setAttribute('role', 'status');
+    // top of the main column (beside the menu, not in the menu row)
+    (shell.querySelector('.main') || shell).prepend(el);
+  }
+  const ends = new Date(imp.expires_at * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  el.innerHTML = `<span><b>Support session · read-only.</b> You are viewing <b>${esc(imp.workspace_name)}</b> as a viewer. Ticket: ${esc(imp.ticket_subject || imp.ticket_id)}. Ends at ${esc(ends)}.</span>
+    <button type="button" class="btn sm" data-act="imp-stop">Stop support session</button>`;
+  if (!el.dataset.timer) {
+    el.dataset.timer = '1';
+    setTimeout(() => location.reload(), Math.max(1000, imp.expires_at * 1000 - Date.now() + 1000));
+  }
+}
+
+RE.actions['imp-stop'] = async () => {
+  try {
+    await api('/api/v1/platform/impersonation/stop', { method: 'POST', body: {} });
+    location.hash = '#/superadmin';
+    location.reload();
+  } catch (_) {}
+};
+
 function isSuperAdmin() {
   return !!(RE.state && RE.state.me && RE.state.me.super_admin);
 }
@@ -932,6 +964,7 @@ document.addEventListener('keydown', (e) => {
 
 function renderShell(viewHtml, meta = {}) {
   ensureShell(meta);
+  renderSupportBanner();
   const container = document.getElementById('view');
   if (!container) return;
   const routeName = RE.state.route;
@@ -1028,6 +1061,9 @@ function closeModal() {
 /* -------------------------- Step-Up Confirmation ------------------------- */
 const STEPUP_LABELS = {
   kill_switch: 'Stop or restart the agents for this workspace',
+  workspace_approve: 'Approve a workspace and set its plan',
+  workspace_plan: "Change a workspace's plan",
+  impersonate_start: 'Open a read-only support session in a workspace',
   key_rewrap: 'Re-wrap the root key under a new key',
   user_delete: 'Deactivate a member of staff',
   role_change: "Change a member's role",
@@ -1040,6 +1076,8 @@ const STEPUP_LABELS = {
   subaccount_suspend: 'Suspend a sub-account',
   subaccount_unsuspend: 'Turn a sub-account back on',
   payment_gateway: 'Change or remove how this business takes payments',
+  subscription_end: 'End a workspace\'s subscription',
+  subscription_restore: 'Restore an ended workspace subscription',
 };
 
 function promptStepUp(err) {

@@ -77,6 +77,9 @@ COLLECTIONS = [
     # rotates on every use. A revocable session has to be a record, not a claim
     # inside a token (docs/28)
     "sessions",
+    # support_tickets (0026): raised by a workspace Owner; a Super Admin support session
+    # (docs/01 section 11.5) needs an open one. Events on it tell the Owner what was opened.
+    "support_tickets",
     # usage: the append-only ledger for meters no row can derive (storage bytes, a
     # credit), and the frozen snapshot of a month that has ended (docs/29). A purge
     # must not be able to shrink an invoice, so a closed month is a copy, not a query
