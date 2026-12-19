@@ -176,7 +176,10 @@ def backend(pg_url):
 
 
 def _env(url: str, **extra):
-    env = {**os.environ, "DATABASE_URL": url, "RE_DB": "postgres", "RE_DB_STRICT": "1"}
+    # Pin the storage-mode switches: a shell that sets RE_STATELESS_READS=1 keeps contacts
+    # out of memory, so this check would read 0 contacts after a restart.
+    env = {**os.environ, "DATABASE_URL": url, "RE_DB": "postgres", "RE_DB_STRICT": "1",
+           "RE_STATELESS_READS": "0", "RE_REQUIRE_EXISTING_DATA": "0"}
     env.update(extra)
     return env
 
@@ -326,10 +329,26 @@ def _fresh_database(url: str):
             admin.execute(f'create database "{name}"')
         except Exception as exc:  # noqa: BLE001 - no CREATE DATABASE rights (e.g. Neon branch role)
             pytest.skip(f"cannot create a scratch database here: {exc.__class__.__name__}")
-        yield urllib.parse.urlunsplit(parts._replace(path="/" + name))
+        fresh = urllib.parse.urlunsplit(parts._replace(path="/" + name))
+        # Prove the database is really separate. A server that ignores the database name
+        # (the PGlite stand-in) would hand this test the shared database, which already
+        # holds rows, so the store would not seed and the restart check would read 0 contacts.
+        probe = psycopg.connect(dbmod.normalise_dsn(fresh), prepare_threshold=None, connect_timeout=25)
+        try:
+            actual = probe.execute("select current_database()").fetchone()[0]
+        finally:
+            probe.close()
+        if actual != name:
+            pytest.skip(f"this server ignores database names (connected to {actual!r}, not {name!r}); "
+                        "a fresh-database restart needs a real server: --real or a Neon branch")
+        yield fresh
     finally:
         try:
             admin.execute(f'drop database if exists "{name}" with (force)')
+        except Exception as exc:  # noqa: BLE001 - never let cleanup hide the test's real outcome
+            # Some servers (the PGlite stand-in) refuse DROP DATABASE inside its shared session.
+            # Report the leftover database instead of replacing a skip or a result with this error.
+            print(f"[test] could not drop scratch database {name}: {exc.__class__.__name__}", file=sys.stderr)
         finally:
             admin.close()
 

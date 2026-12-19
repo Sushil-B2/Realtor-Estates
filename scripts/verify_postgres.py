@@ -225,6 +225,24 @@ def verdict(passed: int, skipped: int, failed: int, caps: dict) -> tuple[int, li
     return 0, [], f"PASS — {passed} passed, nothing skipped, RLS and concurrency proved"
 
 
+def parse_summary(out: str) -> tuple[int, int, int]:
+    """Counts from pytest's final summary line only, e.g.
+    `2 failed, 9 passed, 6 skipped, 4 errors in 110.34s`.
+
+    Searching the whole output is wrong: an error message such as
+    `port 54905 failed` would be counted as 54905 failures. Errors count as failures.
+    """
+    lines = [ln for ln in out.splitlines()
+             if re.search(r"\d+ (passed|failed|skipped|errors?)\b", ln) and re.search(r"\bin [\d.]+s\b", ln)]
+    last = lines[-1] if lines else ""
+
+    def n(word: str) -> int:
+        m = re.search(r"(\d+) " + word + r"\b", last)
+        return int(m.group(1)) if m else 0
+
+    return n("passed"), n("skipped"), n("failed") + n("errors?")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="", help="Postgres DSN (default: RE_TEST_DATABASE_URL or DATABASE_URL)")
@@ -322,11 +340,13 @@ def main() -> int:
         print()
         print("\n".join(tail[-12:]))
 
-        def count(pattern: str) -> int:
-            m = re.search(pattern, out)
-            return int(m.group(1)) if m else 0
-
-        passed, skipped, failures = count(r"(\d+) passed"), count(r"(\d+) skipped"), count(r"(\d+) failed")
+        # The full inner output is kept: the tail above is only 12 lines, and a failing
+        # test's name and assertion are usually earlier than that.
+        inner_log = os.path.join(tempfile.gettempdir(), "verify-postgres-inner.log")
+        with open(inner_log, "w", encoding="utf-8") as fh:
+            fh.write(out)
+        print(f"full inner pytest output: {inner_log}")
+        passed, skipped, failures = parse_summary(out)
         code, partial, summary = verdict(passed, skipped, failures, caps)
         print()
         if args.json:

@@ -32,6 +32,16 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 vp = pytest.importorskip("verify_postgres", reason="scripts/verify_postgres.py")
 
 
+def test_the_summary_is_read_from_pytest_not_from_error_text():
+    """A port number in an error message (`port 54905 failed`) once counted as 54905
+    failures, and errors were not counted at all. Both must be right now."""
+    pg_run = ('E   connection to server at "127.0.0.1", port 54905 failed: Connection refused\n'
+              "2 failed, 9 passed, 6 skipped, 4 errors in 110.34s (0:01:50)\n")
+    assert vp.parse_summary(pg_run) == (9, 6, 6)
+    assert vp.parse_summary("3 passed, 1 error in 2.0s") == (3, 0, 1)
+    assert vp.parse_summary("no summary here") == (0, 0, 0)
+
+
 # ===========================================================================
 # A. the verdict
 # ===========================================================================
