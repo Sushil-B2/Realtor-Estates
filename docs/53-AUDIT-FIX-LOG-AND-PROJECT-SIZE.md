@@ -312,9 +312,10 @@ CRMs do, and the decisions needed before building.
 
 1. **Owner safety controls:** lead delete for owner and manager only. Soft delete (moves to
    "Deleted", restorable for 60 days), typed "DELETE" confirmation, audit entry. Suspend a
-   business (blocks logins, reversible, reason required, owner only). Impersonation (owner
-   only, reason required, 30-minute limit, visible banner, every action logged, cannot change
-   passwords or payments).
+   business (blocks logins, reversible, reason required, owner only). Impersonation (a ticket
+   raised by the Owner; read-only Super Admin session, reason required, 30-minute limit, visible
+   banner, every action logged; changes only with the Owner's approval; never passwords, keys,
+   payments, roles or exports).
 2. **Account recovery:** forgot-password email link, only if an email sender is approved.
    Suspended or revoked accounts cannot reset themselves; the owner must approve.
 3. **Customisation:** each user chooses their own home page, menu order and which tabs
@@ -329,8 +330,10 @@ CRMs do, and the decisions needed before building.
 ### 13.4 Decisions needed before building
 
 1. Lead delete: owner and manager only, soft delete with 60-day restore, typed "DELETE"?
-2. Impersonation: owner only, 30-minute limit, reason required, banner shown, and the
-   impersonated user is told afterwards? Yes or no?
+2. Impersonation: resolved on 2026-12-19 (design section 9.6). The Owner raises the ticket; the
+   Super Admin starts a read-only session only on that ticket (PRD 11.5); 30-minute limit, reason
+   required, banner shown, the Owner is told on the ticket. Changes need the Owner's approval.
+   Passwords, keys, tokens, payments, roles and exports are never changed in a session.
 3. Forgot password: which email service should send the reset link? Until one is chosen,
    the owner resets passwords manually.
 4. Suspending a business: a new "suspended" state that blocks logins (recommended), or keep
@@ -394,7 +397,7 @@ matched in order, and `/contacts/{id}` would otherwise capture the word `archive
 | Item | Decision | Status |
 |---|---|---|
 | Suspend a whole business | Owner only. New state `suspended` blocks every sign-in and API call for that workspace. Reason required. Reversible. Confirmed with step-up. The existing agent pause is kept as it is. | Next build |
-| Impersonate a user | Owner only. Reason required. 30-minute session that cannot be extended. Visible banner on every page. During impersonation: no password, MFA, payment, role or data export, and no deletion. Every action logged in a separate stream. The user is told afterwards. | Next build |
+| Impersonate a user (support session) | Resolved 2026-12-19. The Owner raises a support ticket; only then can the Super Admin open a session, with a stated reason, step-up confirmation and a 30-minute limit that cannot be extended. A visible banner shows on every page. The Owner is told on the ticket. Reads are logged. A change needs the Owner's approval, with a fresh confirmation, and applies only if the record has not changed. Passwords, MFA, keys, tokens, payment data, roles and exports are never shown or changed; the Super Admin resets or rotates them. Every action goes to an audit log the Super Admin cannot edit. Read access built in 1.45.6; owner-approved changes built in 1.45.8. | Built (1.45.6, 1.45.8) |
 | Forgot password | Single-use link, 30 minutes, token stored as a hash, same reply for every email address. Suspended or revoked accounts cannot use it; the owner must approve. Needs one email provider. Recommended: Amazon SES (Mumbai region). | Waiting for your choice of email provider |
 | Customisation | Each user chooses home page, menu order and which tabs show. Hidden tabs stay reachable from search. The server still enforces roles. | After impersonation |
 | How-to guide | `docs/55` is the first version. In-app help page comes with the customisation build. | Started |
