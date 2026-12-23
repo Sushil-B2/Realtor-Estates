@@ -47,7 +47,8 @@ IMPERSONATION_TTL = 30 * 60
 
 def workspaces(store, root_tid: str) -> list[dict[str, Any]]:
     """Every workspace on the platform (every tenant except the root). Tenant rows only, never their data."""
-    return [t for t in store.db["tenants"] if t.get("id") != root_tid]
+    # 0032: a deleted workspace is not on the platform at all (not even as Ended).
+    return [t for t in store.db["tenants"] if t.get("id") != root_tid and not t.get("deleted_at")]
 
 
 def is_managed(t: dict[str, Any]) -> bool:

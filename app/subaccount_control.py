@@ -49,6 +49,9 @@ def billing_state(t: dict[str, Any], at: int) -> str:
 
 def block_reason(t: dict[str, Any], role: str, at: int) -> str | None:
     """Why this person may not use the business right now, or None."""
+    # 0032: a deleted workspace is locked for everyone, owners included.
+    if t.get("deleted_at"):
+        return "WORKSPACE_DELETED"
     if not (t.get("parent_agency_tenant_id") or t.get("platform_managed")):
         # Own business (1.41.5): members other than owners are stopped, owners keep access.
         if t.get("suspended") and role != "owner":
@@ -65,6 +68,8 @@ def block_reason(t: dict[str, Any], role: str, at: int) -> str | None:
 
 
 def block_message(reason: str) -> str:
+    if reason == "WORKSPACE_DELETED":
+        return "This workspace has been deleted. Contact your provider if you need its data."
     if reason == "SUBSCRIPTION_ENDED":
         return ("This workspace's subscription has ended. Contact your provider to restore it. "
                 "Its data is kept for 90 days after the end.")

@@ -1067,6 +1067,7 @@ function closeModal() {
 /* -------------------------- Step-Up Confirmation ------------------------- */
 const STEPUP_LABELS = {
   kill_switch: 'Stop or restart the agents for this workspace',
+  workspace_delete: 'Delete a workspace',
   workspace_approve: 'Approve a workspace and set its plan',
   workspace_plan: "Change a workspace's plan",
   impersonate_start: 'Open a read-only support session in a workspace',

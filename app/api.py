@@ -10010,7 +10010,7 @@ def _own_subaccount(ctx: Ctx) -> dict:
     _require_super_admin(ctx)
     tid = ctx.params["tid"]
     child = next((t for t in ctx.store.db["tenants"]
-                  if t["id"] == tid and t["id"] != ctx.tid), None)
+                  if t["id"] == tid and t["id"] != ctx.tid and not t.get("deleted_at")), None)
     if not child:
         raise ApiError(404, "NOT_FOUND", "Workspace not found.")
     return child
@@ -10162,6 +10162,8 @@ def _ticket_view(r: dict) -> dict:
         "id": r["id"], "subject": str(r.get("subject") or ""), "detail": str(r.get("detail") or ""),
         "status": r.get("status", "open"), "created_at": int(r.get("created_at") or 0),
         "created_by": str(r.get("created_by") or ""), "closed_at": int(r.get("closed_at") or 0),
+        "stage": str(r.get("stage") or "new"), "dev_priority": str(r.get("dev_priority") or ""),
+        "dev_due_at": int(r.get("dev_due_at") or 0), "first_reply_due": _first_reply_due(r),
         "events": list(r.get("events") or []),
         "changes": [_change_view(c, now()) for c in (r.get("changes") or [])],
     }
@@ -10266,7 +10268,102 @@ def platform_workspace_tickets(ctx: Ctx) -> dict:
     rows = sorted(ctx.store.all("support_tickets", child["id"]), key=lambda r: -int(r.get("created_at") or 0))
     return {"ok": True, "tickets": [
         {"id": r["id"], "subject": str(r.get("subject") or ""), "status": r.get("status", "open"),
-         "created_at": int(r.get("created_at") or 0)} for r in rows]}
+         "created_at": int(r.get("created_at") or 0), "stage": str(r.get("stage") or "new"),
+         "dev_priority": str(r.get("dev_priority") or ""), "first_reply_due": _first_reply_due(r)} for r in rows]}
+
+
+# ---- 0032: delete a workspace; move a support ticket on (working, waiting for owner, developer, resolved) --
+TICKET_STAGES = ("working", "waiting_owner", "developer", "resolved")
+DEV_PRIORITY_HOURS = {"P1": 8, "P2": 72, "P3": 0}   # P3 = next planned release (no date)
+FIRST_REPLY_HOURS = 4
+
+
+def _first_reply_due(r: dict) -> int:
+    """The time by which the Super Admin should first reply: 4 hours after the ticket is raised. 0 once replied."""
+    if r.get("first_reply_at"):
+        return 0
+    return int(r.get("created_at") or 0) + FIRST_REPLY_HOURS * 3600
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/delete", min_role="owner")
+def platform_workspace_delete(ctx: Ctx) -> dict:
+    """0032: delete one workspace (any workspace, never the root). It leaves the Super Admin list at once,
+    everyone inside is locked out, and its data is kept for 90 days (docs/01 11.2)."""
+    child = _own_subaccount(ctx)
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Write why the workspace is being deleted (at least 10 characters).")
+    typed = str(ctx.body.get("typed_name") or "").strip().lower()
+    if typed != str(child.get("name") or "").strip().lower():
+        raise ApiError(422, "TYPED_NAME_MISMATCH", f"Type the workspace name exactly: {child.get('name')}")
+    ctx.require_step_up("workspace_delete", child["id"])
+    at = now()
+    saved = _save_subaccount(ctx, child["id"], {
+        "deleted_at": at, "deleted_reason": reason, "deleted_by": ctx.user.get("email", ""),
+        "retain_until": at + pa_mod.RETAIN_DAYS * pa_mod.DAY,
+    })
+    ctx.store.audit(child["id"], ctx.user.get("email", ""), "platform.workspace.deleted", child["id"],
+                    {"reason": reason, "retain_until": saved.get("retain_until")})
+    return {"ok": True, "tenant_id": child["id"], "retain_until": int(saved.get("retain_until") or 0)}
+
+
+@route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/tickets/(?P<tkid>[\w]+)/stage", min_role="owner")
+def platform_ticket_stage(ctx: Ctx) -> dict:
+    """0032: the Super Admin moves an open ticket on. Every move is written to the ticket's events,
+    which the owner sees on the ticket. Waiting for owner and resolved need a note the owner can read."""
+    child = _own_subaccount(ctx)
+    row = ctx.store.get("support_tickets", child["id"], ctx.params["tkid"])
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "Ticket not found.")
+    if row.get("status") == "closed":
+        raise ApiError(409, "ALREADY_CLOSED", "This ticket is closed.")
+    stage = ctx.body_str("stage", 20).strip()
+    if stage not in TICKET_STAGES:
+        raise ApiError(422, "VALIDATION_FAILED", "Choose: working, waiting_owner, developer or resolved.")
+    note = ctx.body_str("note", 500).strip()
+    if stage in ("waiting_owner", "resolved") and len(note) < 10:
+        raise ApiError(422, "NOTE_REQUIRED", "Write a note the owner can read (at least 10 characters).")
+    prio = ctx.body_str("priority", 3).strip().upper()
+    at = now()
+    patch: dict = {"stage": stage, "stage_at": at}
+    if stage == "developer":
+        if prio not in DEV_PRIORITY_HOURS:
+            raise ApiError(422, "VALIDATION_FAILED", "Choose a priority: P1, P2 or P3.")
+        hours = DEV_PRIORITY_HOURS[prio]
+        patch.update({"dev_priority": prio, "dev_due_at": (at + hours * 3600) if hours else 0})
+        text = f"Passed to the developer team ({prio})." + (f" {note}" if note else "")
+    elif stage == "working":
+        text = "The Super Admin is working on this ticket." + (f" {note}" if note else "")
+    elif stage == "waiting_owner":
+        text = f"Waiting for you: {note}"
+    else:
+        text = f"Resolved: {note}"
+    if not row.get("first_reply_at"):
+        patch["first_reply_at"] = at
+    patch["events"] = list(row.get("events") or []) + [{"at": at, "text": text, "by": ctx.user.get("email", "")}]
+    saved = ctx.store.update("support_tickets", child["id"], row["id"], patch)
+    ctx.store.audit(child["id"], ctx.user.get("email", ""), "support.ticket.stage", row["id"],
+                    {"stage": stage, "priority": prio if stage == "developer" else ""})
+    return {"ok": True, "ticket": _ticket_view(saved or row)}
+
+
+@route("GET", r"/api/v1/platform/developer-queue", min_role="owner")
+def platform_developer_queue(ctx: Ctx) -> dict:
+    """0032: open tickets passed to the developer team, across all workspaces. Subject only, never the detail."""
+    _require_super_admin(ctx)
+    at = now()
+    rows = []
+    for t in pa_mod.workspaces(ctx.store, ctx.tid):
+        for r in ctx.store.all("support_tickets", t["id"]):
+            if r.get("status", "open") != "open" or r.get("stage") != "developer":
+                continue
+            due = int(r.get("dev_due_at") or 0)
+            rows.append({"tenant_id": t["id"], "workspace_name": str(t.get("name") or ""), "ticket_id": r["id"],
+                         "subject": str(r.get("subject") or ""), "priority": str(r.get("dev_priority") or ""),
+                         "due_at": due, "overdue": bool(due and at > due)})
+    order = {"P1": 0, "P2": 1, "P3": 2, "": 3}
+    rows.sort(key=lambda x: (order.get(x["priority"], 3), x["due_at"] or 10**12))
+    return {"ok": True, "count": len(rows), "tickets": rows}
 
 
 def _open_support_queue(store, root_tid: str, limit: int = 20) -> tuple[int, list[dict]]:

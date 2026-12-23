@@ -57,6 +57,7 @@ COOLOFF = 300
 # action; this table is what the console reads to say which actions are armed.
 ACTIONS = {
     "kill_switch": {"label": "Engage or release the agent kill switch", "ttl": TICKET_TTL},
+    "workspace_delete": {"label": "Delete a workspace", "ttl": TICKET_TTL},  # 0032
     "key_rewrap": {"label": "Re-wrap the root key under a new KEK", "ttl": TICKET_TTL},
     "user_delete": {"label": "Deactivate a member of staff", "ttl": TICKET_TTL},
     "user_activate": {"label": "Reactivate a member of staff", "ttl": TICKET_TTL},

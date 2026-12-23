@@ -1393,10 +1393,11 @@ RE.views.superadmin = async () => {
   if (!isSuperAdmin()) {
     return { title: 'Super Admin', crumb: 'restricted', html: `<div class="card card-pad"><h2>Super Admin access required</h2><p class="muted small">Only the Super Admin can open this page.</p></div>` };
   }
-  const [page, list] = await Promise.all([RE.views.owner(), api('/api/v1/platform/workspaces')]);
+  const [page, list, dev] = await Promise.all([RE.views.owner(), api('/api/v1/platform/workspaces'),
+    api('/api/v1/platform/developer-queue').catch(() => ({ tickets: [] }))]);
   RE.state.workspaces = list.workspaces || [];
   return { ...page, title: 'Super Admin', crumb: 'every workspace on the platform · control fields only',
-    html: workspacesCard(RE.state.workspaces, RE.state.wsStatus || 'all') + page.html };
+    html: developerQueueCard(dev.tickets || []) + workspacesCard(RE.state.workspaces, RE.state.wsStatus || 'all') + page.html };
 };
 
 /* ------------------------------ owner controls --------------------------- */
@@ -1428,10 +1429,28 @@ RE.actions['change-reject'] = async (el) => {
 };
 
 // 0026: the workspace raises a ticket. A Super Admin support session needs an open one (docs/01 11.5).
+// 0032: the stage labels, shared by the owner's ticket card and the Super Admin screens.
+const STAGE_LABELS = { new: 'New', working: 'Being worked on', waiting_owner: 'Waiting for you', developer: 'With the developer team', resolved: 'Resolved' };
+const PRIORITY_TEXT = { P1: 'P1 · blocks work · same working day', P2: 'P2 · within 3 working days', P3: 'P3 · next planned release' };
+
+function dueText(ts) {
+  if (!ts) return 'next planned release';
+  return fmtDate(ts, WS_DATE);
+}
+
+function developerQueueCard(rows) {
+  const body = rows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Priority</th><th>Ticket</th><th>Workspace</th><th>Due</th></tr></thead><tbody>${rows.map((r) => `<tr>
+      <td><span class="chip ${r.overdue ? 'red' : 'blue'}">${esc(r.priority || '—')}</span></td>
+      <td><b>${esc(r.subject)}</b></td><td>${esc(r.workspace_name)}</td>
+      <td>${r.overdue ? '<span class="chip red">Overdue</span> ' : ''}<span class="xs muted">${esc(dueText(r.due_at))}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing is with the developer team.</div>';
+  return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>Developer queue</h2><span class="chip grey">${rows.length}</span></div>
+    <p class="small muted" style="margin:0 0 10px">Tickets that need a code fix. Subject only. The owner sees the status on the ticket.</p>${body}</div>`;
+}
+
 function supportCard(tickets) {
   const rows = tickets.map((t) => `<tr>
       <td><b>${esc(t.subject)}</b><div class="xs muted">${esc(fmtDate(t.created_at, WS_DATE))}</div></td>
-      <td><span class="chip ${t.status === 'open' ? 'blue' : 'grey'}">${t.status === 'open' ? 'Open' : 'Closed'}</span></td>
+      <td><span class="chip ${t.status === 'open' ? 'blue' : 'grey'}">${t.status === 'open' ? 'Open' : 'Closed'}</span>${t.status === 'open' && t.stage && t.stage !== 'new' ? `<div class="xs muted" style="margin-top:4px">${esc(STAGE_LABELS[t.stage] || t.stage)}</div>` : ''}</td>
       <td>${(t.events || []).map((e) => `<div class="xs">${esc(e.text)}</div>`).join('') || '<span class="xs muted">Nothing yet</span>'}${pendingChanges(t)}</td>
       <td class="right">${t.status === 'open' ? `<button type="button" class="btn sm" data-act="ticket-close" data-id="${esc(t.id)}">Close ticket</button>` : ''}</td>
     </tr>`).join('');
@@ -1876,6 +1895,9 @@ RE.actions['ws-manage'] = (el) => {
   if (!open && r.retain_until > Date.now() / 1000) moves.push(btn('ws-restore', 'Restore subscription', 'btn primary'));
   // 0026: a read-only support session is allowed in every state, ended ones included (docs/01 11.5).
   moves.push(btn('imp-open', 'Open support session…'));
+  // 0032: tickets and their next steps, and deleting the workspace (any workspace, any state).
+  moves.push(btn('ws-tickets-open', 'Tickets and next steps…'));
+  moves.push(btn('ws-delete-open', 'Delete workspace…', 'btn danger'));
   modal({
     title: r.name,
     body: `<p class="small muted" style="margin-top:0"><span class="chip ${esc(r.status_tone)}">${esc(r.status_label)}</span> ${esc(wsBillingText(r))}</p>
@@ -2876,4 +2898,57 @@ RE.actions['send-member-reset'] = async (el) => {
   } finally {
     el.disabled = false;
   }
+};
+
+/* ------------------------------ 0032: delete and ticket moves ------------------------------ */
+RE.actions['ws-delete-open'] = (el) => modal({
+  title: `Delete ${el.dataset.name}?`,
+  body: `<form data-form="ws-delete" data-id="${esc(el.dataset.id)}" data-name="${esc(el.dataset.name)}" class="stack-form">
+      <p>The workspace leaves the Super Admin list at once, and everyone inside is locked out. Its data is kept for 90 days, then removed as the platform's retention rules say.</p>
+      <div class="field"><label for="ws-del-reason">Why? (at least 10 characters)</label><textarea class="input" id="ws-del-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
+      <div class="field"><label for="ws-del-typed">Type the workspace name to confirm: <b>${esc(el.dataset.name)}</b></label><input class="input" id="ws-del-typed" name="typed_name" autocomplete="off" required></div>
+      <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Keep it</button><button type="submit" class="btn danger">Delete workspace</button></div>
+    </form>`,
+});
+
+RE.actions['form:ws-delete'] = async (payload, form) => {
+  try {
+    await api(`/api/v1/platform/workspaces/${encodeURIComponent(form.dataset.id)}/delete`,
+      { method: 'POST', body: { reason: payload.reason, typed_name: payload.typed_name } });
+    closeModal(); toast(`${form.dataset.name} is deleted. It has left the list.`, 'ok'); route({ force: true });
+  } catch (_) {}
+};
+
+RE.actions['ws-tickets-open'] = async (el) => {
+  let tickets = [];
+  try {
+    const r = await api(`/api/v1/platform/workspaces/${encodeURIComponent(el.dataset.id)}/tickets`);
+    tickets = r.tickets || [];
+  } catch (_) { return; }
+  const open = tickets.filter((t) => t.status === 'open');
+  const rows = open.map((t) => `<div class="card card-pad" style="margin-bottom:10px">
+      <b>${esc(t.subject)}</b>
+      <div class="xs muted">${esc(STAGE_LABELS[t.stage] || 'New')}${t.dev_priority ? ` · ${esc(PRIORITY_TEXT[t.dev_priority] || t.dev_priority)}` : ''}${t.first_reply_due ? ` · first reply by ${esc(fmtDate(t.first_reply_due, WS_DATE))}` : ''}</div>
+      <form data-form="ticket-stage" data-tid="${esc(el.dataset.id)}" data-id="${esc(t.id)}" class="stack-form" style="margin-top:8px">
+        <div class="field"><label>Next step</label><select class="input" name="stage">
+          <option value="working">Working on it</option><option value="waiting_owner">Waiting for the owner (write a note)</option>
+          <option value="developer">Send to the developer team</option><option value="resolved">Resolved (write a note)</option></select></div>
+        <div class="field"><label>Priority (for the developer team only)</label><select class="input" name="priority">
+          <option value="P1">P1 · blocks work · same working day</option><option value="P2">P2 · within 3 working days</option><option value="P3">P3 · next planned release</option></select></div>
+        <div class="field"><label>Note for the owner (at least 10 characters for waiting or resolved)</label><textarea class="input" name="note" rows="2" maxlength="500"></textarea></div>
+        <div class="modal-actions"><button type="submit" class="btn primary">Save step</button></div>
+      </form></div>`).join('');
+  modal({
+    title: `Tickets: ${el.dataset.name}`,
+    body: `<p class="small muted" style="margin-top:0">Each step is shown to the owner on the ticket. Code fixes go to the developer queue, with a priority.</p>${rows || '<p>This workspace has no open ticket.</p>'}`,
+    foot: '<button type="button" class="btn" data-act="close-modal">Close</button>',
+  });
+};
+
+RE.actions['form:ticket-stage'] = async (payload, form) => {
+  try {
+    await api(`/api/v1/platform/workspaces/${encodeURIComponent(form.dataset.tid)}/tickets/${encodeURIComponent(form.dataset.id)}/stage`,
+      { method: 'POST', body: { stage: payload.stage, priority: payload.priority, note: payload.note } });
+    closeModal(); toast('Step saved. The owner can see it on the ticket.', 'ok'); route({ force: true });
+  } catch (_) {}
 };
