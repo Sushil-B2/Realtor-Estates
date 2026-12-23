@@ -121,6 +121,17 @@ def block_owner(unit: dict, at: int | None = None) -> dict:
     return {}
 
 
+def is_sold_out(units: Iterable[dict], at: int | None = None) -> bool:
+    """A layout is sold out when it has plots, none is open (Available or On hold),
+    and at least one is Sold or Booked. Withdrawn plots do not count either way.
+    Derived from the plot statuses only: no field is stored."""
+    at = int(at if at is not None else time.time())
+    statuses = [effective_status(u, at) for u in units]
+    if any(s in ("available", "blocked") for s in statuses):
+        return False
+    return any(s in ("sold", "booked") for s in statuses)
+
+
 def describe(unit: dict, at: int | None = None) -> dict:
     at = int(at if at is not None else time.time())
     status = effective_status(unit, at)

@@ -171,8 +171,8 @@ Offline queue behaviour is enforced by `tests/test_offline_outbox_scope.py`.
 |---|---|---|
 | API routes | `app/api.py` | **373** |
 | Collections | `app/store.py` | **36** |
-| Test functions | `tests/` (95 files) | **1065** |
-| Test cases collected | `pytest --collect-only` | **1166** |
+| Test functions | `tests/` (96 files) | **1077** |
+| Test cases collected | `pytest --collect-only` | **1178** |
 | Proof scripts | `scripts/proof*` (py + mjs) | **37** |
 | Neon Functions | `functions/*.ts` | **3** |
 | SQL migrations | `db/*.sql` | **8** |

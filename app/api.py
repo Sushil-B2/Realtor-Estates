@@ -2718,7 +2718,13 @@ def tasks_patch(ctx: Ctx) -> dict:
 
 @route("GET", r"/api/v1/properties")
 def properties_list(ctx: Ctx) -> dict:
-    rows = ctx.store.all("properties", ctx.tid)
+    at = now()
+    units_by_property: dict = {}
+    for u in ctx.store.all("units", ctx.tid):
+        units_by_property.setdefault(u.get("property_id"), []).append(u)
+    # `sold_out` is derived from the plot statuses on every read. It is not stored.
+    rows = [{**p, "sold_out": ivt.is_sold_out(units_by_property.get(p.get("id"), []), at)}
+            for p in ctx.store.all("properties", ctx.tid)]
     return {"properties": rows, "count": len(rows)}
 
 
