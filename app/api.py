@@ -6718,6 +6718,10 @@ def workspace_bootstrap(ctx: Ctx) -> dict:
             "cp_registrations": len(ctx.store.all("cp_registrations", ctx.tid)),
         },
     }
+    if pa_mod.is_super_admin(ctx.store, ctx.user):
+        # 0031: the Super Admin sees open tickets from every workspace on the 25 s refresh, so the badge is live.
+        open_count, open_rows = _open_support_queue(ctx.store, ctx.tid, limit=5)
+        payload["support_open"] = {"count": open_count, "tickets": open_rows}
     if want_today:
         payload["today"] = today_mod.build(
             contacts, deals, ctx.store.all("activities", ctx.tid), convs, at
@@ -10263,6 +10267,29 @@ def platform_workspace_tickets(ctx: Ctx) -> dict:
     return {"ok": True, "tickets": [
         {"id": r["id"], "subject": str(r.get("subject") or ""), "status": r.get("status", "open"),
          "created_at": int(r.get("created_at") or 0)} for r in rows]}
+
+
+def _open_support_queue(store, root_tid: str, limit: int = 20) -> tuple[int, list[dict]]:
+    """0031: every OPEN ticket on every workspace, newest first. Returns (total, newest `limit`).
+    Workspace name and ticket subject only, never the detail the customer wrote."""
+    rows: list[dict] = []
+    for t in pa_mod.workspaces(store, root_tid):
+        for r in store.all("support_tickets", t["id"]):
+            if r.get("status", "open") != "open":
+                continue
+            rows.append({"tenant_id": t["id"], "workspace_name": str(t.get("name") or ""),
+                         "ticket_id": r["id"], "subject": str(r.get("subject") or ""),
+                         "created_at": int(r.get("created_at") or 0)})
+    rows.sort(key=lambda x: -x["created_at"])
+    return len(rows), rows[:limit]
+
+
+@route("GET", r"/api/v1/platform/support-queue", min_role="owner")
+def platform_support_queue(ctx: Ctx) -> dict:
+    """0031: the Super Admin's list of open support tickets, across all workspaces."""
+    _require_super_admin(ctx)
+    count, rows = _open_support_queue(ctx.store, ctx.tid, limit=50)
+    return {"ok": True, "count": count, "tickets": rows}
 
 
 @route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/impersonate", min_role="owner")

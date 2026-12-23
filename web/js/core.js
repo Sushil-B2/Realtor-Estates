@@ -21,6 +21,8 @@ const RE = (window.RE = {
     pending: 0,
     inboxBadge: 0,
     slaToReply: 0,
+    supportOpen: 0,
+    supportTickets: [],
     paletteOpen: false,
     railCollapsed: false,
     theme: 'light',
@@ -585,7 +587,7 @@ function roleAllows(minRole, role = currentRole()) {
    change, so old links and bookmarks keep working. */
 const WORKSPACES = [
   {
-    id: 'today', group: 'Daily work', label: 'Today', icon: 'sun', defaultRoute: 'dashboard', badge: 'sla',
+    id: 'today', group: 'Daily work', label: 'Today', icon: 'sun', defaultRoute: 'dashboard', badge: 'today',
     tabs: [
       { id: 'dashboard', label: 'My day', icon: 'sun', hint: 'Who needs you now. Start at the top and work down.' },
       { id: 'learning', label: 'Approvals', icon: 'checkCircle', badge: 'learning', minRole: 'manager', hint: 'Changes the AI helpers want to make. Say yes or no.' },
@@ -642,9 +644,9 @@ const WORKSPACES = [
   {
     // Super Admin only: approve, suspend, restore and bill business workspaces (docs/01 section 11).
     // Control fields only; never leads or contacts.
-    id: 'superadmin', group: 'Setup', label: 'Super Admin', icon: 'crown', defaultRoute: 'superadmin', superOnly: true,
+    id: 'superadmin', group: 'Setup', label: 'Super Admin', icon: 'crown', defaultRoute: 'superadmin', superOnly: true, badge: 'support',
     tabs: [
-      { id: 'superadmin', label: 'Workspaces & billing', icon: 'crown', superOnly: true, hint: 'Approve, suspend, restore and bill each business workspace.' },
+      { id: 'superadmin', label: 'Workspaces & billing', icon: 'crown', superOnly: true, badge: 'support', hint: 'Approve, suspend, restore and bill each business workspace.' },
     ],
   },
   {
@@ -726,6 +728,9 @@ function currentBadges() {
     inbox: RE.state.inboxBadge || 0,
     learning: RE.state.pending || 0,
     sla: RE.state.slaToReply || 0,
+    support: RE.state.supportOpen || 0,
+    // 0031: Today shows both the reply count and the support count.
+    today: (RE.state.slaToReply || 0) + (RE.state.supportOpen || 0),
   };
 }
 
@@ -829,7 +834,7 @@ function accountMenuHtml(me) {
 }
 
 const MOBILE_TABS = [
-  { route: 'dashboard', ws: 'today', label: 'Today', icon: 'sun', badge: 'sla' },
+  { route: 'dashboard', ws: 'today', label: 'Today', icon: 'sun', badge: 'today' },
   { route: 'inbox', ws: 'messages', label: 'Messages', icon: 'chat', badge: 'inbox' },
   { route: 'pipeline', ws: 'deals', label: 'Deals', icon: 'kanban' },
   { route: 'properties', ws: 'properties', label: 'Properties', icon: 'building' },
@@ -1654,6 +1659,9 @@ function applyBootstrapState(b) {
   RE.state.inboxBadge = b.inbox_unread || 0;
   // 1.41.4: badge = overdue people + new leads (same number as Today's "to reply").
   RE.state.slaToReply = b.sla ? (b.sla.to_reply != null ? b.sla.to_reply : (b.sla.overdue || 0)) : 0;
+  // 0031: Super Admin only. Open support tickets across every workspace (no detail).
+  RE.state.supportOpen = (b.support_open && b.support_open.count) || 0;
+  RE.state.supportTickets = (b.support_open && b.support_open.tickets) || [];
   const label = document.getElementById('live-label');
   if (label) {
     label.textContent = 'Online';

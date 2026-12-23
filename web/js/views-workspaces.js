@@ -284,6 +284,9 @@ RE.actions['setup-hide'] = () => {
   route({ force: true });
 };
 
+// 0031: opens the Super Admin page, where the workspace's support session is started on its ticket.
+RE.actions['go-support'] = async () => { location.hash = '#/superadmin'; };
+
 RE.views.dashboard = async () => {
   const b = await api('/api/v1/bootstrap?include=today');
   applyBootstrapState(b);
@@ -309,7 +312,16 @@ RE.views.dashboard = async () => {
   const firstName = (((RE.state.me || {}).user || {}).name || '').split(' ')[0];
   const where = (...parts) => parts.filter(Boolean).join(' · ');
 
+  // 0031: Super Admin only. Open support tickets from every workspace come first, with the session button.
+  const isSuper = !!(RE.state && RE.state.me && RE.state.me.super_admin);
+  const supportTickets = isSuper ? (RE.state.supportTickets || []) : [];
   const sections = [
+    supportTickets.length ? tqSection({
+      id: 'tq-support', tone: 'red', title: 'Support requests: open a session', count: RE.state.supportOpen || supportTickets.length,
+      empty: '',
+      rows: supportTickets.map((t) => tqRow({ openAct: 'go-support', openId: t.tenant_id, name: t.workspace_name,
+        why: `Ticket: ${t.subject}`, btn: 'Impersonate', btnAct: 'go-support', btnId: t.tenant_id, primary: true })),
+    }) : '',
     tqSection({
       id: 'tq-reply', tone: 'red', title: 'Reply now', count: toReply, more: 'sla',
       empty: 'Nobody needs a reply right now. Nice work.',
@@ -477,7 +489,7 @@ RE.views.units = async params => {
   const filters = [['all', 'All', units.length], ['available', 'Available', counts.available || 0], ['blocked', 'On hold', counts.blocked || 0],
     ['booked', 'Booked', counts.booked || 0], ['sold', 'Sold', counts.sold || 0], ['withdrawn', 'Withdrawn', counts.withdrawn || 0]];
   return workspacePage('Plots & flats', '',
-    `<div class="row wrap" style="margin-bottom:12px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav>${esc(p.title)}</a>`).join('')}</div>
+    `<div class="row wrap" style="margin-bottom:12px">${properties.map(p => `<a class="btn sm ${p.id === pid ? 'primary' : ''}${p.sold_out ? ' soldout-layout' : ''}" href="#/units/${encodeURIComponent(p.id)}" data-nav${p.sold_out ? ' title="Sold out: every plot in this layout is sold, booked or withdrawn"' : ''}>${esc(p.title)}${p.sold_out ? ' <span class="chip red soldout-chip">Sold out</span>' : ''}</a>`).join('')}</div>
     <div class="unit-filter" role="group" aria-label="Show plots by status">${filters.map(([k, l, n]) => `<button type="button" class="unit-filter-btn${k === 'all' ? ' is-on' : ''}" data-act="unit-filter" data-status="${k}" aria-pressed="${k === 'all'}">${esc(l)} <b>${n}</b></button>`).join('')}</div>
     <div class="unit-matrix">${units.map(u => unitTile(u, manager)).join('') || '<div class="empty">This listing has no plots or flats yet.</div>'}</div>`,
     pid ? addButtonHtml('new-unit', 'Add a plot or flat', pid) : '');
