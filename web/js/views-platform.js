@@ -1400,12 +1400,39 @@ RE.views.superadmin = async () => {
 };
 
 /* ------------------------------ owner controls --------------------------- */
+// 0029: a change the Super Admin asked for in a session. Nothing is saved until the Owner approves.
+const CHANGE_FIELD_NAMES = { title: 'Name', locality: 'Area', price: 'Price', rera: 'RERA number', unit_no: 'Plot number' };
+function pendingChanges(t) {
+  return (t.changes || []).filter((c) => c.status === 'pending').map((c) => `<div class="xs" style="margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:8px">
+      <b>Change requested by the Super Admin:</b> ${esc(c.entity_label)}
+      ${Object.entries(c.changes || {}).map(([f, v]) => `<div>${esc(CHANGE_FIELD_NAMES[f] || f)}: <span class="muted">${esc(String(v.from ?? '—'))}</span> → <b>${esc(String(v.to))}</b></div>`).join('')}
+      <div class="muted">Reason: ${esc(c.reason)}. Open until ${esc(fmtDate(c.expires_at, WS_DATE))}.</div>
+      <div style="margin-top:6px"><button type="button" class="btn sm primary" data-act="change-approve" data-tid="${esc(t.id)}" data-id="${esc(c.id)}">Approve and save</button>
+      <button type="button" class="btn sm" data-act="change-reject" data-tid="${esc(t.id)}" data-id="${esc(c.id)}">Reject</button></div>
+    </div>`).join('');
+}
+
+RE.actions['change-approve'] = async (el) => {
+  if (!confirm('Approve this change? It will be saved to your record now.')) return;
+  try {
+    await api(`/api/v1/support/tickets/${encodeURIComponent(el.dataset.tid)}/changes/${encodeURIComponent(el.dataset.id)}/approve`, { method: 'POST', body: {} });
+    toast('Change approved and saved.', 'ok'); route({ force: true });
+  } catch (_) {}
+};
+
+RE.actions['change-reject'] = async (el) => {
+  try {
+    await api(`/api/v1/support/tickets/${encodeURIComponent(el.dataset.tid)}/changes/${encodeURIComponent(el.dataset.id)}/reject`, { method: 'POST', body: {} });
+    toast('Change rejected. Nothing was saved.', 'ok'); route({ force: true });
+  } catch (_) {}
+};
+
 // 0026: the workspace raises a ticket. A Super Admin support session needs an open one (docs/01 11.5).
 function supportCard(tickets) {
   const rows = tickets.map((t) => `<tr>
       <td><b>${esc(t.subject)}</b><div class="xs muted">${esc(fmtDate(t.created_at, WS_DATE))}</div></td>
       <td><span class="chip ${t.status === 'open' ? 'blue' : 'grey'}">${t.status === 'open' ? 'Open' : 'Closed'}</span></td>
-      <td>${(t.events || []).map((e) => `<div class="xs">${esc(e.text)}</div>`).join('') || '<span class="xs muted">Nothing yet</span>'}</td>
+      <td>${(t.events || []).map((e) => `<div class="xs">${esc(e.text)}</div>`).join('') || '<span class="xs muted">Nothing yet</span>'}${pendingChanges(t)}</td>
       <td class="right">${t.status === 'open' ? `<button type="button" class="btn sm" data-act="ticket-close" data-id="${esc(t.id)}">Close ticket</button>` : ''}</td>
     </tr>`).join('');
   return `<div class="card" style="margin-bottom:14px">
@@ -2001,6 +2028,57 @@ RE.actions['imp-open'] = async (el) => {
         <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Open read-only session</button></div>
       </form>`,
   });
+};
+
+// 0029: inside a live session, the Super Admin proposes one change. The Owner must approve it.
+RE.actions['imp-propose'] = async () => {
+  let props = [], units = [];
+  try {
+    [props, units] = await Promise.all([api('/api/v1/properties'), api('/api/v1/units')])
+      .then(([p, u]) => [p.properties || [], u.units || u.items || []]);
+  } catch (_) { return; }
+  if (!props.length) return toast('This workspace has no layouts to change.', 'err');
+  const fieldsFor = { property: [['title', 'Name'], ['locality', 'Area'], ['price', 'Price (₹)'], ['rera', 'RERA number']],
+                      unit: [['unit_no', 'Plot number'], ['price', 'Price (₹)']] };
+  modal({
+    title: 'Propose a change',
+    body: `<p class="small muted" style="margin-top:0">The Owner must approve before anything is saved. Passwords, keys, payment data, roles and exports cannot be changed.</p>
+      <form data-form="imp-propose" class="stack-form">
+        <div class="field"><label for="ip-prop">Layout</label><select class="input" id="ip-prop" name="property" required>${props.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></div>
+        <div class="field"><label for="ip-target">What</label><select class="input" id="ip-target" name="target" required></select></div>
+        <div class="field"><label for="ip-field">Field</label><select class="input" id="ip-field" name="field" required></select></div>
+        <div class="field"><label for="ip-value">New value</label><input class="input" id="ip-value" name="value" maxlength="200" required></div>
+        <div class="field"><label for="ip-reason">Why? (at least 10 characters)</label><textarea class="input" id="ip-reason" name="reason" rows="2" maxlength="240" required></textarea></div>
+        <div class="modal-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="submit" class="btn primary">Send to the Owner</button></div>
+      </form>`,
+  });
+  const root = document.getElementById('modal');
+  const propSel = root.querySelector('#ip-prop'), targetSel = root.querySelector('#ip-target'), fieldSel = root.querySelector('#ip-field');
+  const fillTargets = () => {
+    const pid = propSel.value;
+    const plots = units.filter((u) => u.property_id === pid);
+    targetSel.innerHTML = `<option value="layout:${esc(pid)}">The layout itself</option>` +
+      plots.map((u) => `<option value="plot:${esc(u.id)}">Plot ${esc(u.unit_no || u.id)}</option>`).join('');
+    fillFields();
+  };
+  const fillFields = () => {
+    const kind = targetSel.value.startsWith('plot:') ? 'unit' : 'property';
+    fieldSel.innerHTML = fieldsFor[kind].map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
+  };
+  propSel.addEventListener('change', fillTargets);
+  targetSel.addEventListener('change', fillFields);
+  fillTargets();
+};
+
+RE.actions['form:imp-propose'] = async (payload) => {
+  const isPlot = String(payload.target || '').startsWith('plot:');
+  const entityId = String(payload.target || '').split(':')[1] || '';
+  try {
+    await api('/api/v1/platform/impersonation/changes', { method: 'POST', body: {
+      entity: isPlot ? 'unit' : 'property', entity_id: isPlot ? entityId : (payload.property || ''),
+      reason: payload.reason, changes: { [payload.field]: payload.value } } });
+    closeModal(); toast('Sent to the Owner. Nothing is saved until they approve it.', 'ok');
+  } catch (_) {}
 };
 
 RE.actions['form:imp-start'] = async (payload, form) => {

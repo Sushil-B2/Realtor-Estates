@@ -679,7 +679,8 @@ function renderSupportBanner() {
   }
   const ends = new Date(imp.expires_at * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   el.innerHTML = `<span><b>Support session · read-only.</b> You are viewing <b>${esc(imp.workspace_name)}</b> as a viewer. Ticket: ${esc(imp.ticket_subject || imp.ticket_id)}. Ends at ${esc(ends)}.</span>
-    <button type="button" class="btn sm" data-act="imp-stop">Stop support session</button>`;
+    <span class="row-actions"><button type="button" class="btn sm" data-act="imp-propose">Propose a change</button>
+    <button type="button" class="btn sm" data-act="imp-stop">Stop support session</button></span>`;
   if (!el.dataset.timer) {
     el.dataset.timer = '1';
     setTimeout(() => location.reload(), Math.max(1000, imp.expires_at * 1000 - Date.now() + 1000));
@@ -1064,6 +1065,7 @@ const STEPUP_LABELS = {
   workspace_approve: 'Approve a workspace and set its plan',
   workspace_plan: "Change a workspace's plan",
   impersonate_start: 'Open a read-only support session in a workspace',
+  support_change_approve: 'Approve a change the Super Admin asked for in a support session',
   key_rewrap: 'Re-wrap the root key under a new key',
   user_delete: 'Deactivate a member of staff',
   role_change: "Change a member's role",

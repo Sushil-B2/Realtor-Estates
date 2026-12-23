@@ -10149,7 +10149,8 @@ def platform_workspace_restore(ctx: Ctx) -> dict:
 
 # ---- 0026: support tickets and support sessions (docs/01 section 11.5) ----------------------
 # A step-up confirms the caller's own identity and changes nothing in the workspace, so it passes.
-IMPERSONATION_PASS = ("/api/v1/platform/impersonation/stop", "/api/v1/auth/logout", "/api/v1/auth/step-up")
+IMPERSONATION_PASS = ("/api/v1/platform/impersonation/stop", "/api/v1/auth/logout", "/api/v1/auth/step-up",
+                      "/api/v1/platform/impersonation/changes")
 
 
 def _ticket_view(r: dict) -> dict:
@@ -10158,6 +10159,7 @@ def _ticket_view(r: dict) -> dict:
         "status": r.get("status", "open"), "created_at": int(r.get("created_at") or 0),
         "created_by": str(r.get("created_by") or ""), "closed_at": int(r.get("closed_at") or 0),
         "events": list(r.get("events") or []),
+        "changes": [_change_view(c, now()) for c in (r.get("changes") or [])],
     }
 
 
@@ -10181,6 +10183,7 @@ def _end_impersonation(store, session: dict, reason: str, by: str = "") -> None:
     if imp.get("tid"):
         store.audit(imp["tid"], by or imp.get("started_by", ""), "support.impersonation.ended",
                     imp.get("ticket_id", ""), {"reason": reason})
+        _cancel_pending_changes(store, imp["tid"], str(imp.get("ticket_id") or ""), "The support session ended.")
 
 
 def _live_impersonation(store, session: dict) -> dict | None:
@@ -10248,6 +10251,7 @@ def support_ticket_close(ctx: Ctx) -> dict:
         "status": "closed", "closed_at": now(), "closed_by": ctx.user.get("email", ""),
     })
     ctx.audit("support.ticket.closed", row["id"], {})
+    _cancel_pending_changes(ctx.store, ctx.tid, row["id"], "The ticket was closed.")
     return {"ok": True, "ticket": _ticket_view(saved or row)}
 
 
@@ -10306,6 +10310,168 @@ def platform_impersonation_stop(ctx: Ctx) -> dict:
     _end_impersonation(ctx.store, session, "stopped", by=ctx.user.get("email", ""))
     return {"ok": True, "stopped": True}
 
+
+# ---- 0029: Stage B. A Super Admin in a support session proposes a change; the Owner approves it (section 9.5)
+# Nothing is saved until the Owner approves. The request lives on the ticket, so closing the ticket or
+# ending the session cancels it. Passwords, keys, tokens, payment data, roles and exports are never changed.
+CHANGE_FIELDS = {
+    "property": ("title", "locality", "price", "rera"),
+    "unit": ("unit_no", "price"),
+}
+CHANGE_BLOCKED = ("password", "mfa", "totp", "otp", "key", "token", "secret", "payment", "card", "bank",
+                  "role", "export")
+CHANGE_TTL = 24 * 3600
+CHANGE_MAX_FIELDS = 5
+
+
+def _change_view(ch: dict, at: int) -> dict:
+    status = str(ch.get("status") or "pending")
+    if status == "pending" and at >= int(ch.get("expires_at") or 0):
+        status = "expired"
+    keys = ("id", "entity", "entity_id", "entity_label", "changes", "reason", "requested_by",
+            "requested_at", "expires_at", "decided_by", "decided_at", "note")
+    return {**{k: ch.get(k) for k in keys}, "status": status}
+
+
+def _update_change(store, tid: str, ticket_id: str, change_id: str, patch: dict, event: str = "") -> None:
+    ticket = store.get("support_tickets", tid, ticket_id) or {}
+    changes = [{**c, **patch} if c.get("id") == change_id else c for c in (ticket.get("changes") or [])]
+    upd: dict = {"changes": changes}
+    if event:
+        upd["events"] = list(ticket.get("events") or []) + [{"at": now(), "by": patch.get("decided_by") or "system",
+                                                             "text": event}]
+    store.update("support_tickets", tid, ticket_id, upd)
+
+
+def _cancel_pending_changes(store, tid: str, ticket_id: str, note: str) -> None:
+    ticket = store.get("support_tickets", tid, ticket_id) or {}
+    changes = list(ticket.get("changes") or [])
+    if not any(c.get("status") == "pending" for c in changes):
+        return
+    changes = [{**c, "status": "cancelled", "note": note} if c.get("status") == "pending" else c for c in changes]
+    store.update("support_tickets", tid, ticket_id, {"changes": changes})
+
+
+def _change_target(store, tid: str, entity: str, entity_id: str) -> tuple[str, dict | None]:
+    table = "properties" if entity == "property" else "units"
+    return table, (store.get(table, tid, entity_id) if entity_id else None)
+
+
+@route("POST", r"/api/v1/platform/impersonation/changes", min_role="owner")
+def platform_impersonation_change_request(ctx: Ctx) -> dict:
+    """The Super Admin, inside a live support session, proposes one change to a layout or a plot."""
+    _require_super_admin(ctx)
+    imp = _live_impersonation(ctx.store, ctx.session or {})
+    if not imp:
+        raise ApiError(409, "NO_SUPPORT_SESSION", "Open a support session on an open ticket first.")
+    reason = ctx.body_str("reason", 240).strip()
+    if len(reason) < 10:
+        raise ApiError(400, "REASON_REQUIRED", "Say why this change is needed (at least 10 characters).")
+    entity = ctx.body_str("entity", 20).strip()
+    if entity not in CHANGE_FIELDS:
+        raise ApiError(422, "ENTITY_NOT_ALLOWED", "Only a layout (property) or a plot (unit) can be proposed.")
+    table, row = _change_target(ctx.store, imp["tid"], entity, ctx.body_str("entity_id", 80).strip())
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "That layout or plot is not in this workspace.")
+    raw = ctx.body.get("changes")
+    if not isinstance(raw, dict) or not raw or len(raw) > CHANGE_MAX_FIELDS:
+        raise ApiError(422, "CHANGES_REQUIRED", f"Name the field and the new value (up to {CHANGE_MAX_FIELDS}).")
+    changes: dict = {}
+    for field, value in raw.items():
+        name = str(field)
+        if any(word in name.lower() for word in CHANGE_BLOCKED):
+            raise ApiError(403, "BLOCKED_FIELD", "Passwords, keys, payment data, roles and exports are never "
+                           "changed in a support session, even with the Owner's approval. Reset or rotate them.")
+        if name not in CHANGE_FIELDS[entity]:
+            raise ApiError(422, "FIELD_NOT_ALLOWED", f"{name} cannot be changed this way.")
+        if name == "price":
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                raise ApiError(422, "VALIDATION_FAILED", "Price must be a whole number.")
+            if value < 0:
+                raise ApiError(422, "VALIDATION_FAILED", "Price cannot be negative.")
+        else:
+            value = sec.clean(str(value or "").strip(), 200)
+            if not value:
+                raise ApiError(422, "VALIDATION_FAILED", f"Enter a value for {name}.")
+        changes[name] = {"from": row.get(name), "to": value}
+    at = now()
+    label = str(row.get("title") or row.get("unit_no") or row.get("id"))
+    ch = {"id": nid("chg"), "entity": entity, "entity_id": row["id"], "entity_label": label, "changes": changes,
+          "reason": reason, "status": "pending", "requested_by": ctx.user.get("email", ""), "requested_at": at,
+          "expires_at": at + CHANGE_TTL, "decided_by": "", "decided_at": 0, "note": ""}
+    ticket = ctx.store.get("support_tickets", imp["tid"], imp["ticket_id"]) or {}
+    ctx.store.update("support_tickets", imp["tid"], imp["ticket_id"], {
+        "changes": [*(ticket.get("changes") or []), ch],
+        "events": [*(ticket.get("events") or []), {"at": at, "by": "Super Admin", "text":
+                   f"The Super Admin asked to change {label} ({', '.join(sorted(changes))}). Your approval is "
+                   f"needed. Reason: {reason}"}],
+    })
+    ctx.store.audit(imp["tid"], imp.get("started_by", ""), "support.change.requested", ch["id"],
+                    {"entity": entity, "entity_id": row["id"], "fields": sorted(changes)})
+    return {"ok": True, "change": _change_view(ch, at)}
+
+
+def _pending_change(ctx: Ctx) -> tuple[dict, dict]:
+    ticket = ctx.store.get("support_tickets", ctx.tid, ctx.params["tkid"])
+    if not ticket:
+        raise ApiError(404, "NOT_FOUND", "Ticket not found.")
+    ch = next((c for c in (ticket.get("changes") or []) if c.get("id") == ctx.params["chid"]), None)
+    if not ch:
+        raise ApiError(404, "NOT_FOUND", "Change request not found.")
+    return ticket, ch
+
+
+@route("POST", r"/api/v1/support/tickets/(?P<tkid>[\w]+)/changes/(?P<chid>[\w]+)/reject", min_role="owner")
+def support_change_reject(ctx: Ctx) -> dict:
+    ticket, ch = _pending_change(ctx)
+    if ch.get("status") != "pending":
+        raise ApiError(409, "ALREADY_DECIDED", "This change has already been decided.")
+    email = ctx.user.get("email", "")
+    _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"],
+                   {"status": "rejected", "decided_by": email, "decided_at": now()},
+                   event="The Owner rejected a change the Super Admin asked for. Nothing was changed.")
+    ctx.audit("support.change.rejected", ch["id"], {"entity_id": ch.get("entity_id", "")})
+    return {"ok": True}
+
+
+@route("POST", r"/api/v1/support/tickets/(?P<tkid>[\w]+)/changes/(?P<chid>[\w]+)/approve", min_role="owner")
+def support_change_approve(ctx: Ctx) -> dict:
+    """The Owner approves. The exact proposed values are saved, after a check that the record has not changed."""
+    ticket, ch = _pending_change(ctx)
+    if ch.get("status") != "pending":
+        raise ApiError(409, "ALREADY_DECIDED", "This change has already been decided.")
+    at = now()
+    if ticket.get("status") != "open":
+        _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"], {"status": "cancelled", "note": "The ticket was closed."})
+        raise ApiError(409, "TICKET_CLOSED", "The ticket is closed, so this change was cancelled.")
+    if at >= int(ch.get("expires_at") or 0):
+        _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"], {"status": "expired"})
+        raise ApiError(409, "EXPIRED", "This request expired after 24 hours. The Super Admin must ask again.")
+    ctx.require_step_up("support_change_approve", ctx.tid)
+    table, row = _change_target(ctx.store, ctx.tid, ch.get("entity", ""), str(ch.get("entity_id") or ""))
+    if not row:
+        _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"], {"status": "cancelled", "note": "The record is gone."})
+        raise ApiError(404, "NOT_FOUND", "That layout or plot no longer exists. Nothing was changed.")
+    fields = ch.get("changes") or {}
+    if any(row.get(f) != c.get("from") for f, c in fields.items()):
+        _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"], {
+            "status": "stale", "note": "The record changed after the request."})
+        raise ApiError(409, "CHANGED_SINCE_REQUEST", "The record changed after the Super Admin asked. "
+                       "Nothing was changed. The Super Admin must ask again.")
+    email = ctx.user.get("email", "")
+    patch = {f: c.get("to") for f, c in fields.items()}
+    if table == "units":
+        entry = {"event": "support:change", "at": at, "by": email,
+                 "changes": {f: {"from": c.get("from"), "to": c.get("to")} for f, c in fields.items()}}
+        patch["history"] = list(row.get("history") or [])[-29:] + [entry]
+    ctx.store.update(table, ctx.tid, row["id"], patch)
+    _update_change(ctx.store, ctx.tid, ticket["id"], ch["id"],
+                   {"status": "applied", "decided_by": email, "decided_at": at},
+                   event=f"The Owner approved a change to {ch.get('entity_label')}. It is saved.")
+    ctx.audit("support.change.applied", ch["id"], {"entity_id": row["id"], "fields": sorted(fields)})
+    return {"ok": True, "applied": sorted(fields)}
 
 
 def _save_subaccount(ctx: Ctx, child_id: str, patch: dict) -> dict:

@@ -76,6 +76,7 @@ ACTIONS = {
     "workspace_approve": {"label": "Approve a workspace and set its plan", "ttl": TICKET_TTL},
     "workspace_plan": {"label": "Change a workspace's plan", "ttl": TICKET_TTL},
     "impersonate_start": {"label": "Open a read-only support session in a workspace", "ttl": TICKET_TTL},
+    "support_change_approve": {"label": "Approve a change the Super Admin asked for in a support session", "ttl": TICKET_TTL},
 }
 
 

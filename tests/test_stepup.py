@@ -131,7 +131,7 @@ def test_a_password_only_account_gets_the_shorter_ticket():
 
 def test_every_gated_action_is_named_and_described():
     """A gate with an unhelpful message is a support ticket; each action has a label."""
-    assert len(stepup.ACTIONS) == 20  # 0026 workspace_approve, workspace_plan, impersonate_start; 1.45.5 subscription_end, subscription_restore; 1.45.2 user_remove (permanent team member removal); 1.41.3 lead_delete, 1.41.5 suspend_business, 1.41.9 two sub-account actions, 1.41.11 payment_gateway
+    assert len(stepup.ACTIONS) == 21  # 0029 support_change_approve; 0026 workspace_approve, workspace_plan, impersonate_start; 1.45.5 subscription_end, subscription_restore; 1.45.2 user_remove (permanent 0026 workspace_approve, workspace_plan, impersonate_start; 1.45.5 subscription_end, subscription_restore; 1.45.2 user_remove (permanent team member removal); 1.41.3 lead_delete, 1.41.5 suspend_business, 1.41.9 two sub-account actions, 1.41.11 payment_gateway
     for name, meta in stepup.ACTIONS.items():
         assert meta["label"] and len(meta["label"]) > 10, name
         assert meta["ttl"] > 0
