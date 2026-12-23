@@ -327,6 +327,14 @@ End users enter their own keys and secrets in the app. Everything else is built 
   - Every session is written to an audit log that the Super Admin cannot edit.
 - **AI and workspace data:** the Super Admin's AI never reads workspace data. The only exception is
   when the Super Admin opens a ticket and works on it manually, to resolve a conflict or bug.
+- **Support deadlines (0033).** The first reply is due within 4 working hours. An urgent code fix that
+  blocks work (P1) is due the same working day. Other code fixes (P2) are due within 3 working days.
+  Minor fixes (P3) go to the next planned release. Working time is Monday to Friday, 10:00 to 18:00
+  India time, excluding the three national holidays (26 January, 15 August, 2 October), the central
+  government gazetted holidays for each year, and the Maharashtra state holidays that fall on a weekday.
+  Each year's list is added by hand once it is published (usually July), and used from 1 January. A
+  year with no list is shown to the Super Admin, and until its list is added only the national holidays
+  are skipped.
 
 ### 11.6 Data protection (DPDP Act 2023)
 

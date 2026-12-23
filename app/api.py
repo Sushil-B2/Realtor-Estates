@@ -29,6 +29,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, quote
 
 from . import neon
+from . import business_calendar as bc
 from . import ai_governance as aigov
 from . import phase3_expansion as p3_mod
 from . import phase4_platform as p4_mod
@@ -10274,15 +10275,25 @@ def platform_workspace_tickets(ctx: Ctx) -> dict:
 
 # ---- 0032: delete a workspace; move a support ticket on (working, waiting for owner, developer, resolved) --
 TICKET_STAGES = ("working", "waiting_owner", "developer", "resolved")
-DEV_PRIORITY_HOURS = {"P1": 8, "P2": 72, "P3": 0}   # P3 = next planned release (no date)
-FIRST_REPLY_HOURS = 4
+DEV_PRIORITIES = ("P1", "P2", "P3")
+FIRST_REPLY_HOURS = 4                  # working hours (0033)
+
+
+def _dev_due(prio: str, at: int) -> int:
+    """0033: P1 = the close of the same working day (blocks work); P2 = 3 working days; P3 = next planned
+    release, no date. Working time is Mon-Fri 10:00-18:00 India time, minus national and gazetted holidays."""
+    if prio == "P1":
+        return bc.same_working_day_close(at)
+    if prio == "P2":
+        return bc.add_working_seconds(at, 3 * bc.DAY_SECONDS)
+    return 0
 
 
 def _first_reply_due(r: dict) -> int:
-    """The time by which the Super Admin should first reply: 4 hours after the ticket is raised. 0 once replied."""
+    """The time by which the Super Admin should first reply: 4 working hours after the ticket is raised. 0 once replied."""
     if r.get("first_reply_at"):
         return 0
-    return int(r.get("created_at") or 0) + FIRST_REPLY_HOURS * 3600
+    return bc.add_working_seconds(int(r.get("created_at") or 0), FIRST_REPLY_HOURS * 3600)
 
 
 @route("POST", r"/api/v1/platform/workspaces/(?P<tid>[\w]+)/delete", min_role="owner")
@@ -10327,10 +10338,9 @@ def platform_ticket_stage(ctx: Ctx) -> dict:
     at = now()
     patch: dict = {"stage": stage, "stage_at": at}
     if stage == "developer":
-        if prio not in DEV_PRIORITY_HOURS:
+        if prio not in DEV_PRIORITIES:
             raise ApiError(422, "VALIDATION_FAILED", "Choose a priority: P1, P2 or P3.")
-        hours = DEV_PRIORITY_HOURS[prio]
-        patch.update({"dev_priority": prio, "dev_due_at": (at + hours * 3600) if hours else 0})
+        patch.update({"dev_priority": prio, "dev_due_at": _dev_due(prio, at)})
         text = f"Passed to the developer team ({prio})." + (f" {note}" if note else "")
     elif stage == "working":
         text = "The Super Admin is working on this ticket." + (f" {note}" if note else "")
@@ -10363,7 +10373,10 @@ def platform_developer_queue(ctx: Ctx) -> dict:
                          "due_at": due, "overdue": bool(due and at > due)})
     order = {"P1": 0, "P2": 1, "P3": 2, "": 3}
     rows.sort(key=lambda x: (order.get(x["priority"], 3), x["due_at"] or 10**12))
-    return {"ok": True, "count": len(rows), "tickets": rows}
+    # 0033: which holiday list the deadlines use this year and next. "missing" = national holidays only.
+    year = datetime.datetime.now(bc.IST).year
+    calendar = [bc.holiday_status(year), bc.holiday_status(year + 1)]
+    return {"ok": True, "count": len(rows), "tickets": rows, "calendar": calendar}
 
 
 def _open_support_queue(store, root_tid: str, limit: int = 20) -> tuple[int, list[dict]]:

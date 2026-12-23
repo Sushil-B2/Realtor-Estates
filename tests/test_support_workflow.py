@@ -3,7 +3,8 @@
 Live server. Rules under test:
 - steps: working, waiting for the owner, to the developer team, resolved
 - waiting for the owner and resolved need a note of at least 10 characters
-- the developer team needs a priority: P1 (8 hours), P2 (72 hours) or P3 (next planned release)
+- the developer team needs a priority: P1 (same working day), P2 (3 working days) or P3 (next planned release)
+- deadlines run on working time (Mon to Fri 10:00 to 18:00 India time, no holidays), see test_business_calendar.py
 - each step is written to the ticket's events, which the owner reads
 - a closed ticket takes no more steps
 - only the Super Admin can move a ticket or read the developer queue
@@ -11,7 +12,9 @@ Live server. Rules under test:
 from __future__ import annotations
 
 import time
+from datetime import datetime
 
+from app import business_calendar as bc
 from conftest import Session
 from test_super_admin_workspaces import PW, _signup
 from test_support_sessions import _ticket
@@ -54,9 +57,12 @@ def test_the_developer_team_needs_a_priority_and_gets_a_due_time(owner):
     status, body, _ = _stage(owner, tid, tk, "developer", priority="P1")
     assert status == 200, body
     assert body["ticket"]["dev_priority"] == "P1"
-    assert before + 8 * 3600 - 5 <= body["ticket"]["dev_due_at"] <= before + 8 * 3600 + 60
-    queue = owner.call("GET", "/api/v1/platform/developer-queue")[1]["tickets"]
-    assert tk in {t["ticket_id"] for t in queue}
+    # 0033: P1 is due at 18:00 India time on the working day it is raised in (or the next working day)
+    due = body["ticket"]["dev_due_at"]
+    assert due >= before and datetime.fromtimestamp(due, bc.IST).strftime("%H:%M") == "18:00", due
+    dq = owner.call("GET", "/api/v1/platform/developer-queue")[1]
+    assert tk in {t["ticket_id"] for t in dq["tickets"]}
+    assert {c["year"] for c in dq["calendar"]} == {datetime.now(bc.IST).year, datetime.now(bc.IST).year + 1}
     assert _owner_view(member, tk)["events"][-1]["text"].startswith("Passed to the developer team (P1).")
 
 

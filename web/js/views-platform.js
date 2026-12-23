@@ -1397,7 +1397,7 @@ RE.views.superadmin = async () => {
     api('/api/v1/platform/developer-queue').catch(() => ({ tickets: [] }))]);
   RE.state.workspaces = list.workspaces || [];
   return { ...page, title: 'Super Admin', crumb: 'every workspace on the platform · control fields only',
-    html: developerQueueCard(dev.tickets || []) + workspacesCard(RE.state.workspaces, RE.state.wsStatus || 'all') + page.html };
+    html: developerQueueCard(dev.tickets || [], dev.calendar || []) + workspacesCard(RE.state.workspaces, RE.state.wsStatus || 'all') + page.html };
 };
 
 /* ------------------------------ owner controls --------------------------- */
@@ -1438,13 +1438,16 @@ function dueText(ts) {
   return fmtDate(ts, WS_DATE);
 }
 
-function developerQueueCard(rows) {
+function developerQueueCard(rows, calendar) {
+  // 0033: a year with no holiday list yet is shown, so the Super Admin knows deadlines skip only national holidays.
+  const missing = (calendar || []).filter((c) => c.missing).map((c) => c.year);
+  const warn = missing.length ? `<p class="small" style="margin:0 0 10px;color:var(--red,#b42318)">No holiday list for ${esc(missing.join(' and '))} yet. Deadlines skip only the national holidays until it is added.</p>` : '';
   const body = rows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Priority</th><th>Ticket</th><th>Workspace</th><th>Due</th></tr></thead><tbody>${rows.map((r) => `<tr>
       <td><span class="chip ${r.overdue ? 'red' : 'blue'}">${esc(r.priority || '—')}</span></td>
       <td><b>${esc(r.subject)}</b></td><td>${esc(r.workspace_name)}</td>
       <td>${r.overdue ? '<span class="chip red">Overdue</span> ' : ''}<span class="xs muted">${esc(dueText(r.due_at))}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing is with the developer team.</div>';
   return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>Developer queue</h2><span class="chip grey">${rows.length}</span></div>
-    <p class="small muted" style="margin:0 0 10px">Tickets that need a code fix. Subject only. The owner sees the status on the ticket.</p>${body}</div>`;
+    <p class="small muted" style="margin:0 0 10px">Tickets that need a code fix. Subject only. The owner sees the status on the ticket. Working time: Mon to Fri, 10:00 to 18:00 IST, no holidays.</p>${warn}${body}</div>`;
 }
 
 function supportCard(tickets) {
