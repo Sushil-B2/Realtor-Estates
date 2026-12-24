@@ -1,0 +1,38 @@
+# Website listing sync: 3 runs a day (09:00, 13:00, 18:00 IST), plus a manual run from the Actions tab.
+# Cron is in UTC: 09:00 IST = 03:30 UTC, 13:00 IST = 07:30 UTC, 18:00 IST = 12:30 UTC.
+# Needs, set once in the repo settings (never committed):
+#   variable CRM_BASE_URL       the CRM's public address, e.g. https://<crm-domain>
+#   secret   LISTING_SYNC_TOKEN the same value as LISTING_SYNC_TOKEN on the CRM server (40+ characters)
+# GitHub runs scheduled workflows only from the default branch.
+name: Website listing sync
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+    - cron: "30 7 * * *"
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run the website sync on the CRM
+        env:
+          CRM_BASE_URL: ${{ vars.CRM_BASE_URL }}
+          LISTING_SYNC_TOKEN: ${{ secrets.LISTING_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CRM_BASE_URL" ] || [ -z "$LISTING_SYNC_TOKEN" ]; then
+            echo "Listing sync is not configured yet (set CRM_BASE_URL and LISTING_SYNC_TOKEN). Nothing was run."
+            exit 0
+          fi
+          curl -fsS --max-time 120 -X POST "${CRM_BASE_URL%/}/api/v1/listing-sync/scheduled" \
+            -H "Authorization: Bearer ${LISTING_SYNC_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{}' -o result.json
+          cat result.json; echo
