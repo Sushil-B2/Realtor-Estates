@@ -140,7 +140,7 @@ STALE_PATTERNS: list[tuple[str, str, str, str]] = [
     ("PLANS.md", r"(\d+) test functions", "test functions", "test_functions"),
     ("PLANS.md", r"(\d+) collected", "collected cases", "test_cases"),
     ("PLANS.md", r"(\d+) proof scripts", "proof scripts", "proof_scripts"),
-    ("docs/09-ROADMAP-AND-ECONOMICS.md", r"(\d{2,3}) collected tests", "collected cases", "test_cases"),
+    ("docs/09-ROADMAP-AND-ECONOMICS.md", r"\b(\d{2,4}) collected tests", "collected cases", "test_cases"),
     ("docs/09-ROADMAP-AND-ECONOMICS.md", r"(\d+) proof scripts", "proof scripts", "proof_scripts"),
     ("PLANS.md", r"✅ (\d+) documents", "documents", "docs"),
     ("docs/01-PRD.md", r"(\d{2,3}) API routes", "API routes", "api_routes"),

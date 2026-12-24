@@ -49,3 +49,31 @@ def test_key_list_shows_last_four_and_revoke_blocks_ingest(owner):
     st_after, after_doc, _ = api.handle(store, "POST", "/api/v1/ingest/website", {}, body,
                                         {"x-ingest-key": token}, "127.0.0.1", None)
     assert st_after == 401, after_doc
+
+
+def test_revoked_key_can_be_deleted_for_good(owner):
+    store, hdr = owner
+    st, made, _ = api.handle(store, "POST", "/api/v1/tenant/ingest-keys", {},
+                             {"label": "Delete me", "source": "website"}, hdr, "127.0.0.1", None)
+    assert st == 200, made
+    key_id = made["key"]["id"]
+
+    # An active key cannot be deleted: it must be revoked first.
+    st_act, act_doc, _ = api.handle(store, "DELETE", f"/api/v1/tenant/ingest-keys/{key_id}/permanent", {}, {},
+                                    hdr, "127.0.0.1", None)
+    assert st_act == 409, act_doc
+
+    st_rev, _, _ = api.handle(store, "DELETE", f"/api/v1/tenant/ingest-keys/{key_id}", {}, {},
+                              hdr, "127.0.0.1", None)
+    assert st_rev == 200
+
+    st_del, del_doc, _ = api.handle(store, "DELETE", f"/api/v1/tenant/ingest-keys/{key_id}/permanent", {}, {},
+                                    hdr, "127.0.0.1", None)
+    assert st_del == 200, del_doc
+
+    st, listed, _ = api.handle(store, "GET", "/api/v1/tenant/ingest-keys", {}, {}, hdr, "127.0.0.1", None)
+    assert all(k["id"] != key_id for k in listed["keys"]), "a deleted key must leave the list"
+
+    st_again, _, _ = api.handle(store, "DELETE", f"/api/v1/tenant/ingest-keys/{key_id}/permanent", {}, {},
+                                hdr, "127.0.0.1", None)
+    assert st_again == 404

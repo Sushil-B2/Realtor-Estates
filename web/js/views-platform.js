@@ -117,29 +117,44 @@ function connLlmCard(connectors) {
         <button class="btn sm" data-act="conn-llm-remove" data-id="${esc(r.id)}">Remove</button>` : ''}
     </div>`;
   }).join('') : `<div class="empty">No AI key yet. ${isOwner ? 'Click <b>Add an AI key</b> below. It is stored on the server and never shown again.' : 'Ask the workspace owner to add one.'}</div>`;
-  return `<div class="card card-pad" style="margin-bottom:16px">
-    <div class="card-head"><h2>AI (LLM) keys</h2><span class="sub">Claude, ChatGPT or Gemini. Only the owner can add or change these.</span></div>
-    <div class="card-body">${list}
+  return connAcc('ai-keys', 'AI (LLM) keys', 'Claude, ChatGPT or Gemini. Only the owner can add or change these.', `${list}
       <div style="margin-top:12px">${isOwner
         ? '<button class="btn sm primary" data-act="conn-llm-add">Add an AI key</button>'
-        : '<span class="xs muted">Only the workspace owner can add or change an AI key.</span>'}</div>
-    </div></div>`;
+        : '<span class="xs muted">Only the workspace owner can add or change an AI key.</span>'}</div>`);
 }
 
 function connKeyList(keys) {
   if (!keys) return '';
   const rows = [...keys].sort((a, b) => (Number(b.active) - Number(a.active)) || (Number(b.created_at || 0) - Number(a.created_at || 0)));
-  return `<div class="card" style="margin-bottom:16px">
-    <div class="card-head"><h2>Your keys</h2><span class="sub">A key is shown once. After that only its last four characters are shown.</span></div>
-    <div class="card-body">${rows.length ? rows.map((k) => `<div class="row wrap" style="padding:10px 0;border-bottom:1px solid var(--border);gap:10px">
+  return connAcc('keys', 'Your keys', 'A key is shown once. After that only its last four characters are shown.', `${rows.length ? rows.map((k) => `<div class="row wrap" style="padding:10px 0;border-bottom:1px solid var(--border);gap:10px">
       <div style="flex:1 1 200px;min-width:0"><div class="b">${esc(k.label || 'Key')}</div>
         <div class="xs muted mono">${k.last4 ? `Ends in ${esc(k.last4)}` : `Starts with ${esc(k.prefix || '')}`}</div>
         <div class="xs muted">Last used: ${esc(k.last_used_at ? connTimeText(k.last_used_at) : 'Never')}</div></div>
       ${k.active ? connStatusLine(connKeyStatus(k)) : '<span class="chip grey xs">Revoked</span>'}
-      ${k.active ? `<button class="btn sm" data-act="conn-revoke" data-id="${esc(k.id)}">Revoke</button>` : ''}
-    </div>`).join('') : '<div class="empty">No keys yet. Choose an app above to create one.</div>'}</div>
-  </div>`;
+      ${k.active ? `<button class="btn sm" data-act="conn-revoke" data-id="${esc(k.id)}">Revoke</button>` : `<button class="btn sm danger" data-act="conn-key-delete" data-id="${esc(k.id)}">Delete</button>`}
+    </div>`).join('') : '<div class="empty">No keys yet. Choose an app above to create one.</div>'}`);
 }
+
+/* Accordion cards on Connections (same look as the Advanced panel). The open or closed state
+   of each card is remembered in this browser, so a reload keeps the last layout. */
+const CONN_ACC_KEY = 're-conn-accordion';
+function connAccState() {
+  try { return JSON.parse(localStorage.getItem(CONN_ACC_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+function connAcc(id, title, sub, bodyHtml) {
+  const st = connAccState();
+  const open = st[id] === undefined ? true : Boolean(st[id]);
+  return `<details class="card conn-acc" data-acc="${esc(id)}"${open ? ' open' : ''} style="margin-bottom:16px">
+    <summary class="conn-acc-sum"><span class="conn-acc-title"><h2>${esc(title)}</h2><span class="sub">${esc(sub)}</span></span></summary>
+    <div class="card-body">${bodyHtml}</div></details>`;
+}
+document.addEventListener('toggle', (ev) => {
+  const el = ev.target;
+  if (!el || !el.classList || !el.classList.contains('conn-acc')) return;
+  const st = connAccState();
+  st[el.dataset.acc] = el.open;
+  try { localStorage.setItem(CONN_ACC_KEY, JSON.stringify(st)); } catch (_) {}
+}, true);
 
 // 2026-12-18: plain names for what a webhook does (the server keeps the codes).
 const HOOK_TYPES = [
@@ -168,11 +183,8 @@ function connHooksCard(hooks, logsById, canManage) {
       </div>
     </div>`;
   }).join('') : '<div class="empty">No webhook address yet. Create one, then point the sending app at it.</div>';
-  return `<div class="card" style="margin-bottom:16px">
-    <div class="card-head"><h2>Webhooks</h2><span class="sub">One address per sending app. Each request must be signed with its secret.</span></div>
-    <div class="card-body">${list}
-      ${canManage ? '<div style="margin-top:12px"><button class="btn sm primary" data-act="conn-hook-new">New webhook address</button></div>' : ''}
-    </div></div>`;
+  return connAcc('webhooks', 'Webhooks', 'One address per sending app. Each request must be signed with its secret.', `${list}
+      ${canManage ? '<div style="margin-top:12px"><button class="btn sm primary" data-act="conn-hook-new">New webhook address</button></div>' : ''}`);
 }
 
 function connectionsHome(keys, fab, hookLogs) {
@@ -180,7 +192,7 @@ function connectionsHome(keys, fab, hookLogs) {
   return `<div class="page-head"><div><h1>Connections</h1>
       <div class="sub">Link the apps you already use. Each link gets its own key.</div></div>
     <div class="actions">${canManage ? '<button class="btn primary" data-act="conn-new">Connect an app</button>' : ''}</div></div>
-    ${connCards(keys)}
+    ${connAcc('apps', 'Apps', 'Link the apps you already use. Each link gets its own key.', connCards(keys))}
     ${connLlmCard((fab && fab.connectors) || [])}
     ${connKeyList(keys)}
     ${connHooksCard((fab && fab.inbound_hooks) || [], hookLogs || {}, canManage)}`;
@@ -272,6 +284,23 @@ RE.actions['conn-send-test'] = async () => {
     route();
   }
   if (out) out.textContent = msg;
+};
+
+RE.actions['conn-key-delete'] = (el) => {
+  modal({
+    title: 'Delete this key permanently?',
+    body: '<p>This key is already revoked. Deleting it removes it from this list for good, and it cannot be restored. A revoked key stays refused either way.</p>',
+    foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn danger" data-act="conn-key-delete-do" data-id="${esc(el.dataset.id)}">Delete key</button>`,
+  });
+};
+
+RE.actions['conn-key-delete-do'] = async (el) => {
+  try {
+    await api(`/api/v1/tenant/ingest-keys/${encodeURIComponent(el.dataset.id)}/permanent`, { method: 'DELETE', body: {} });
+    closeModal();
+    toast('Key deleted', 'ok');
+    route();
+  } catch (_) {}
 };
 
 RE.actions['conn-revoke'] = (el) => {

@@ -4894,6 +4894,20 @@ def tenant_ingest_key_revoke(ctx: Ctx) -> dict:
     return {"key": {k: updated[k] for k in ("id", "label", "active", "revoked_at")}}
 
 
+@route("DELETE", r"/api/v1/tenant/ingest-keys/(?P<kid>[\w]+)/permanent")
+def tenant_ingest_key_delete(ctx: Ctx) -> dict:
+    """Remove a key from the list for good. Only a key that is already revoked can be deleted."""
+    ctx.require("manage_tenant")
+    rec = ctx.store.get("ingest_keys", ctx.tid, ctx.params["kid"])
+    if not rec:
+        raise ApiError(404, "NOT_FOUND", "Key not found.")
+    if rec.get("active"):
+        raise ApiError(409, "KEY_STILL_ACTIVE", "Revoke the key first, then delete it.")
+    ctx.store.remove("ingest_keys", ctx.tid, rec["id"])
+    ctx.audit("ingest_key.deleted", rec["id"], {"label": rec.get("label", "")})
+    return {"ok": True, "id": rec["id"]}
+
+
 @route("GET", r"/api/v1/leads/scoring")
 def leads_scoring(ctx: Ctx) -> dict:
     rows = [ag.score_lead(c) | {"contact_id": c["id"], "name": c["name"]} for c in ctx.store.all("contacts", ctx.tid)]
