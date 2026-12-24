@@ -175,6 +175,7 @@ function connHooksCard(hooks, logsById, canManage) {
       <div class="row wrap"><span class="b">${esc(h.name || 'Webhook')}</span><span class="chip grey xs" style="margin-left:8px">${esc(hookTypeLabel(h.target_action))}</span><span class="spacer"></span></div>
       <div style="margin-top:6px">${connStatusLine(st)}</div>
       <div class="xs muted mono" style="margin-top:8px;word-break:break-all">${esc(url)}</div>
+      ${h.lookup_path ? `<div class="xs muted" style="margin-top:6px">Retell custom function URL (POST): <span class="mono" style="word-break:break-all">${esc(origin + h.lookup_path)}</span></div>` : ''}
       <div class="row wrap" style="gap:8px;margin-top:10px">
         <button class="btn sm" data-act="copy-text" data-text="${esc(url)}">Copy address</button>
         <button class="btn sm" data-act="conn-hook-log" data-id="${esc(h.id)}">Recent deliveries (${logs.length})</button>
@@ -562,7 +563,7 @@ RE.views.integrations = async () => {
         <div class="card-body">
           <h3>Coming in</h3>
           ${(fab.inbound_hooks || []).map((h) => `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
-            <div class="row"><span class="b small">${esc(h.name)}</span><span class="chip blue xs mono">${esc(h.target_action)}</span>
+            <div class="row"><span class="b small">${esc(h.name)}</span>${h.voice_provider ? `<span class="chip green xs">${esc(h.voice_provider)}</span>` : ''}<span class="chip blue xs mono">${esc(h.target_action)}</span>
               <span class="spacer"></span><span class="xs muted">${esc(String(h.deliveries || 0))} received</span>
               <button class="btn sm" data-act="delete-inbound-hook" data-id="${esc(h.id)}">Remove</button></div>
             <div class="mono xs muted" style="margin-top:4px">POST ${esc(h.endpoint_path)} · header <span class="mono">${esc(h.signature_header)}</span> (${esc(h.auth_mode)})</div>
@@ -573,14 +574,15 @@ RE.views.integrations = async () => {
             <div class="mono xs" style="word-break:break-all">${esc(w.url)}</div>
             <div class="row" style="margin-top:5px"><span class="chip grey xs">${esc(w.secret_hint)}</span>
               ${(w.events || []).map((e) => `<span class="chip blue xs">${esc(e)}</span>`).join('')}<span class="spacer"></span>
-              <span class="chip ${w.active ? 'green' : 'grey'} xs">${w.active ? 'active' : 'off'}</span></div>
+              <span class="chip ${w.active ? 'green' : 'grey'} xs">${w.active ? 'active' : 'off'}</span>
+              <button class="btn sm" data-act="delete-webhook" data-id="${esc(w.id)}">Remove</button></div>
           </div>`).join('') || '<div class="empty">No outbound webhooks yet. Click <b>Outbound</b> above to add one.</div>'}
           <div class="divider"></div>
           <h3>Recently sent</h3>
           <div style="margin-top:8px">${(wh.deliveries || []).map((d) => `<div class="row xs" style="padding:5px 0">
             <span class="mono">${esc(d.event)}</span><span class="spacer"></span>
             <span class="chip ${d.status === 'delivered' ? 'green' : 'red'} xs">${esc(d.status)}</span>
-            <span class="muted">${esc(d.code)} · ${esc(d.attempts)} attempts · ${timeAgo(d.at)}</span></div>`).join('')}</div>
+            <span class="muted">${esc(d.code || '—')} · ${esc(d.attempts)} attempts · ${timeAgo(d.at)}${d.reason && d.status !== 'delivered' ? ' · ' + esc(d.reason) : ''}</span></div>`).join('')}</div>
         </div>
       </div>
 
@@ -756,9 +758,22 @@ RE.actions['new-inbound-hook'] = () => {
   modal({
     title: 'Create Universal Inbound Webhook',
     body: `<form data-form="create-inbound-hook">
-      <div class="field"><label>Source Name</label><input class="input" name="name" required placeholder="e.g. Bolna Voice Summary / Website Form / n8n" maxlength="80"></div>
+      <div class="field"><label>Connect a</label>
+        <select class="input" name="voice_provider">
+          <option value="">Any app (generic webhook)</option>
+          <option value="retell">Retell AI voice agent</option>
+          <option value="vapi">Vapi voice agent</option>
+          <option value="elevenlabs">ElevenLabs voice agent</option>
+          <option value="bolna">Bolna voice agent</option>
+          <option value="custom">Other voice agent (I map the fields)</option>
+        </select>
+      </div>
+      <p class="hint">Voice agents: each call becomes a call record on the contact. The full payload is kept encrypted for 30 days.
+        Retell: paste the Retell key with the webhook badge. Vapi: leave the key empty and paste the generated token into a Vapi Bearer credential.
+        ElevenLabs: paste the signing secret ElevenLabs shows when you create the webhook. Bolna: leave the key empty; the token goes in the webhook address.</p>
+      <div class="field"><label>Source Name</label><input class="input" name="name" required placeholder="e.g. Sales voice agent / Website Form / n8n" maxlength="80"></div>
       <div class="grid g-2">
-        <div class="field"><label>CRM Action</label>
+        <div class="field"><label>CRM Action (generic webhooks)</label>
           <select class="input" name="target_action">
             <option value="lead.capture">Website chat or lead sync (creates or updates the contact)</option>
             <option value="whatsapp.inbound">Inbound WhatsApp Message (opens 24h window)</option>
@@ -766,15 +781,17 @@ RE.actions['new-inbound-hook'] = () => {
             <option value="deal.note">Append Deal Note</option>
           </select>
         </div>
-        <div class="field"><label>Verification Mode</label>
+        <div class="field"><label>Verification Mode (generic and custom only)</label>
           <select class="input" name="auth_mode">
             <option value="hmac_sha256">HMAC-SHA256 over raw body</option>
             <option value="header_secret">Shared Secret Header</option>
           </select>
         </div>
       </div>
-      <div class="field"><label>Signature Header Name</label><input class="input mono" name="signature_header" value="x-webhook-signature" maxlength="64"></div>
-      <div class="field"><label>Field Map JSON (CRM field → incoming JSON dot-path)</label>
+      <div class="field"><label>Signature Header Name (generic and custom only)</label><input class="input mono" name="signature_header" value="x-webhook-signature" maxlength="64"></div>
+      <div class="field"><label>Signing key (leave empty to generate one where the provider allows it)</label>
+        <input class="input mono" name="signing_secret" type="password" autocomplete="off"></div>
+      <div class="field"><label>Field Map JSON (CRM field → incoming JSON dot-path; voice agents: optional overrides)</label>
         <input class="input mono" name="field_map_json" value='{"name":"lead.name","phone":"lead.phone","city":"lead.city","text":"message"}'></div>
     </form>`,
     foot: `<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="submit-form" data-form="create-inbound-hook">Create Endpoint</button>`,
@@ -797,18 +814,53 @@ RE.actions['form:create-inbound-hook'] = async (payload) => {
       body: {
         name: payload.name,
         target_action: payload.target_action,
+        voice_provider: payload.voice_provider || '',
         auth_mode: payload.auth_mode,
         signature_header: payload.signature_header,
+        signing_secret: payload.signing_secret || '',
         field_map: fmap,
       },
     });
+    const vp = r.inbound_hook.voice_provider || '';
+    const origin = location.origin;
+    const titles = { retell: 'Retell Webhook Ready', vapi: 'Vapi Credential: Copy Once', elevenlabs: 'ElevenLabs Webhook Ready', bolna: 'Bolna Webhook Address: Copy Once', custom: 'Voice Agent Ready: Copy Signing Secret Once' };
+    const title = titles[vp] || 'Inbound Webhook Ready: Copy Signing Secret Once';
+    let extra = '';
+    if (vp === 'retell') {
+      extra = `<p class="hint">Retell signs each request with your Retell webhook key. Nothing else to copy here.</p>`;
+    } else if (vp === 'vapi') {
+      extra = r.signing_secret_once
+        ? `<div class="field"><label>Token for the Vapi Custom Credential (shown once)</label><input class="input mono" readonly value="${esc(r.signing_secret_once)}" onclick="this.select()"></div>
+           <p class="hint">In Vapi: Integrations → Server Configuration → Add Custom Credential → Bearer Token, header <span class="mono">Authorization</span>, Bearer prefix on. Paste this token, then set that credential as <span class="mono">server.credentialId</span> on the assistant or phone number.</p>`
+        : `<p class="hint">Use the same token you pasted as the signing key in the Vapi Custom Credential (Bearer Token, header <span class="mono">Authorization</span>).</p>`;
+    } else if (vp === 'elevenlabs') {
+      extra = `<p class="hint">Use the signing secret you pasted, as the ElevenLabs webhook secret. ElevenLabs signs each post-call webhook; this app checks that signature and refuses anything older than 30 minutes.</p>`;
+    } else if (vp === 'bolna') {
+      extra = r.signing_secret_once
+        ? `<div class="field"><label>Webhook URL for the Bolna agent (token shown once)</label><input class="input mono" readonly value="${esc(origin + r.inbound_hook.endpoint_path + '?token=' + r.signing_secret_once)}" onclick="this.select()"></div>
+           <p class="hint">Paste this full address as the agent's webhook URL in Bolna. Bolna does not sign its agent webhooks, so this address is the only check. Keep it private.</p>`
+        : '';
+    } else {
+      extra = r.signing_secret_once
+        ? `<div class="field"><label>One-Time Signing Secret (sealed at rest; not shown again)</label><input class="input mono" readonly value="${esc(r.signing_secret_once)}"></div>
+           <p class="hint">Sign raw JSON bytes with HMAC-SHA256 (or send in header <span class="mono">${esc(r.inbound_hook.signature_header)}</span>).</p>`
+        : '<p class="hint">Use the signing key you entered on the sending side.</p>';
+    }
     modal({
-      title: 'Inbound Webhook Ready — Copy Signing Secret Once',
+      title,
       body: `<div class="field"><label>Endpoint Path</label><input class="input mono" readonly value="${esc(r.inbound_hook.endpoint_path)}"></div>
-        <div class="field"><label>One-Time Signing Secret (sealed at rest; not shown again)</label><input class="input mono" readonly value="${esc(r.signing_secret_once)}"></div>
-        <p class="hint">Sign raw JSON bytes with HMAC-SHA256 (or send in header <span class="mono">${esc(r.inbound_hook.signature_header)}</span>).</p>`,
+        ${r.inbound_hook.lookup_path ? `<div class="field"><label>Retell custom function URL (POST)</label><input class="input mono" readonly value="${esc(origin + r.inbound_hook.lookup_path)}"></div>` : ''}
+        ${extra}`,
       foot: `<button class="btn primary" data-act="close-modal">Done</button>`,
     });
+    route();
+  } catch (_) {}
+};
+
+RE.actions['delete-webhook'] = async (el) => {
+  try {
+    await api(`/api/v1/webhooks/${el.dataset.id}`, { method: 'DELETE', body: {} });
+    toast('Endpoint removed', 'ok');
     route();
   } catch (_) {}
 };
@@ -851,9 +903,16 @@ RE.actions['new-webhook'] = () => {
 
 RE.actions['form:create-webhook'] = async (payload) => {
   try {
-    await api('/api/v1/webhooks', { method: 'POST', body: { url: payload.url, events: payload.events.split(',').map((s) => s.trim()).filter(Boolean) } });
+    const res = await api('/api/v1/webhooks', { method: 'POST', body: { url: payload.url, events: payload.events.split(',').map((s) => s.trim()).filter(Boolean) } });
     closeModal();
-    toast('Webhook created', 'ok');
+    // The signing secret is shown once. It is not stored in readable form and cannot be shown again.
+    modal({
+      title: 'Save this signing secret',
+      body: `<p class="hint">Use it to check the <span class="mono">X-Webhook-Signature</span> header on every delivery. It is shown only once. If you lose it, remove this endpoint and add it again.</p>
+        <div class="field"><label>Signing secret</label><input class="input mono" readonly value="${esc(res.signing_secret_once || '')}" onclick="this.select()"></div>
+        <p class="xs muted">Each request is signed as <span class="mono">v1=HMAC-SHA256(secret, timestamp + "." + body)</span>, with the timestamp in <span class="mono">X-Webhook-Timestamp</span>.</p>`,
+      foot: `<button class="btn primary" data-act="close-modal">I have saved it</button>`,
+    });
     route();
   } catch (_) {}
 };

@@ -26,6 +26,8 @@ import re
 import threading
 import time
 from typing import Any, Callable
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, quote
 
 from . import neon
@@ -2397,6 +2399,7 @@ def contacts_create(ctx: Ctx) -> dict:
     ctx.store.update("contacts", ctx.tid, c["id"], {"score": scoring["score"]})
     ctx.store.insert("activities", ctx.tid, {"contact_id": c["id"], "type": "created", "text": f"Lead captured from {doc['source']}", "actor": ctx.user["name"], "at": now()}, prefix="act")
     ctx.audit("contact.created", c["id"], {"source": doc["source"]})
+    _emit_outbound(ctx.store, ctx.tid, ctx.tenant, "contact.created", {"contact_id": c["id"], "source": doc["source"]})
     rt.HUB.publish(ctx.tid, "inbox.contact", c["id"], {"source": doc["source"]}, collections=("contacts",))
     return {"contact": out_contact(ctx.store.get("contacts", ctx.tid, c["id"]), ctx), "scoring": scoring}
 
@@ -3206,6 +3209,8 @@ def site_visits_patch(ctx: Ctx) -> dict:
 
     upd = ctx.store.update("site_visits", ctx.tid, visit["id"], patch)
     ctx.audit("site_visit.updated", visit["id"], {"changed": sorted(patch)})
+    if patch.get("status") == "confirmed":
+        _emit_outbound(ctx.store, ctx.tid, ctx.tenant, "appointment.confirmed", {"visit_id": visit["id"], "contact_id": visit.get("contact_id", ""), "scheduled_at": (upd or visit).get("scheduled_at")})
     return {"visit": _visit_payload(ctx, upd or visit)}
 
 
@@ -3309,6 +3314,7 @@ def deals_advance(ctx: Ctx) -> dict:
         patch["closed_at"] = now()
     upd = ctx.store.update("deals", ctx.tid, deal["id"], patch)
     ctx.audit("deal.stage_changed", deal["id"], {"from": deal.get("stage"), "to": target})
+    _emit_outbound(ctx.store, ctx.tid, ctx.tenant, "deal.stage_changed", {"deal_id": deal["id"], "contact_id": deal.get("contact_id", ""), "from": deal.get("stage"), "to": target})
     return {"deal": upd, "gate": gate, "unit": unit_note, "checklist": vt.stage_checklist(upd or deal, visits)}
 
 
@@ -6828,9 +6834,104 @@ def integrations_disconnect(ctx: Ctx) -> dict:
     return {"integration": upd}
 
 
+OUTBOUND_EVENTS = ("contact.created", "deal.stage_changed", "appointment.confirmed")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Going-out deliveries never follow redirects: a redirect could send the signed payload somewhere the allowlist did not check."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+def _outbound_post(url: str, body: bytes, headers: dict, timeout: float) -> int:
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+
+
+def _public_webhook(w: dict) -> dict:
+    return {k: v for k, v in w.items() if k != "secret_enc"}
+
+
+def _send_outbound(store: Any, tid: str, tenant: dict, w: dict, event: str, data: dict) -> None:
+    """Sign and send one event to one Going-out endpoint. Two attempts at most; 4xx is not retried.
+    The delivery log keeps the outcome only, never the payload."""
+    wid = w["id"]
+
+    def _log(ok: bool, code: int, reason: str, attempts: int) -> None:
+        store.insert("deliveries", tid, {
+            "kind": "outbound", "webhook_id": wid, "event": event, "ok": ok,
+            "status": "delivered" if ok else "failed", "code": code, "reason": reason,
+            "attempts": attempts, "at": now(),
+        })
+        mine = [r for r in store.all("deliveries", tid) if r.get("kind") == "outbound"]
+        for old in mine[:-50]:
+            store.remove("deliveries", tid, old["id"])
+
+    if not w.get("secret_enc"):
+        _log(False, 0, "No signing secret on this endpoint. Remove it and add it again.", 0)
+        return
+    ok_host, why = sec.ssrf_check(w["url"], extra_hosts=sec.tenant_egress_hosts(tenant))
+    if not ok_host:
+        _log(False, 0, f"Blocked by egress policy: {why}", 0)
+        return
+    secret = sec.unseal(w["secret_enc"], aad=f"wh:{tid}:{wid}")
+    evid = nid("evt")
+    body = json.dumps({"id": evid, "event": event, "at": now(), "data": data}, sort_keys=True, separators=(",", ":")).encode()
+    code, reason, attempts = 0, "", 0
+    for attempt in (1, 2):
+        attempts = attempt
+        ts = str(now())
+        sig = hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "RealtorEstates-Webhooks/1",
+            "X-Webhook-Id": evid,
+            "X-Webhook-Timestamp": ts,
+            "X-Webhook-Signature": f"v1={sig}",
+        }
+        try:
+            code = _outbound_post(w["url"], body, headers, 4.0)
+            reason = ""
+        except Exception as exc:  # timeout or refused connection
+            code, reason = 0, f"Could not reach the endpoint ({type(exc).__name__})."
+        if 200 <= code < 300:
+            _log(True, code, "Delivered.", attempts)
+            return
+        if code and code < 500 and code != 429:
+            break  # the endpoint refused it: sending again will not help
+    _log(False, code, reason or f"The endpoint answered {code}.", attempts)
+
+
+def _emit_outbound(store: Any, tid: str, tenant: dict, event: str, data: dict) -> None:
+    """Queue one CRM event for every active Going-out endpoint subscribed to it.
+    Sending runs on a daemon thread so the user's own request never waits on a third-party server.
+    Never raises into the caller."""
+    try:
+        targets = [w for w in store.all("webhooks", tid) if w.get("active") and event in (w.get("events") or [])][:5]
+    except Exception:
+        return
+    if not targets:
+        return
+
+    def _run() -> None:
+        for w in targets:
+            try:
+                _send_outbound(store, tid, tenant, w, event, data)
+            except Exception:
+                continue
+
+    threading.Thread(target=_run, name="going-out-sender", daemon=True).start()
+
+
 @route("GET", r"/api/v1/webhooks")
 def webhooks_list(ctx: Ctx) -> dict:
-    return {"webhooks": ctx.store.all("webhooks", ctx.tid),
+    return {"webhooks": [_public_webhook(w) for w in ctx.store.all("webhooks", ctx.tid)],
             "deliveries": [d for d in ctx.store.all("deliveries", ctx.tid) if d.get("kind") != "inbound"][-20:]}
 
 
@@ -6841,14 +6942,31 @@ def webhooks_create(ctx: Ctx) -> dict:
     ok, reason = sec.ssrf_check(url, extra_hosts=sec.tenant_egress_hosts(ctx.tenant))
     if not ok:
         raise ApiError(400, "INVALID_WEBHOOK_URL", f"Blocked by egress policy: {reason}")
+    events = [sec.clean(e, 40) for e in (ctx.body.get("events") or ["contact.created"])][:10]
+    bad = [e for e in events if e not in OUTBOUND_EVENTS]
+    if bad:
+        raise ApiError(422, "VALIDATION_FAILED", f"Unknown event(s): {', '.join(bad)}. Use: {', '.join(OUTBOUND_EVENTS)}.")
+    signing = "whsec_" + sec.secrets.token_hex(24)
     w = ctx.store.insert(
         "webhooks",
         ctx.tid,
-        {"url": url, "events": [sec.clean(e, 40) for e in (ctx.body.get("events") or ["contact.created"])][:10], "secret_hint": "whsec_••••" + nid("k")[-4:], "active": True},
+        {"url": url, "events": events, "secret_hint": "whsec_••••" + signing[-4:], "active": True},
         prefix="whk",
     )
-    ctx.audit("webhook.created", w["id"], {"url": url})
-    return {"webhook": w}
+    w = ctx.store.update("webhooks", ctx.tid, w["id"], {"secret_enc": sec.seal(signing, aad=f"wh:{ctx.tid}:{w['id']}")})
+    ctx.audit("webhook.created", w["id"], {"url": url, "events": events})
+    return {"webhook": _public_webhook(w), "signing_secret_once": signing}
+
+
+@route("DELETE", r"/api/v1/webhooks/(?P<wid>[\w]+)")
+def webhooks_delete(ctx: Ctx) -> dict:
+    ctx.require("manage_tenant")
+    wid = ctx.params["wid"]
+    if not ctx.store.get("webhooks", ctx.tid, wid):
+        raise ApiError(404, "NOT_FOUND", "Endpoint not found.")
+    ctx.store.remove("webhooks", ctx.tid, wid)
+    ctx.audit("webhook.deleted", wid, {})
+    return {"ok": True}
 
 
 # ==========================================================================
@@ -7094,10 +7212,25 @@ def inbound_hooks_create(ctx: Ctx) -> dict:
     target_action = (ctx.body_str("target_action", 32) or "lead.capture").lower()
     if target_action not in ("lead.capture", "whatsapp.inbound", "call.log", "deal.note"):
         raise ApiError(422, "VALIDATION_FAILED", "target_action must be lead.capture, whatsapp.inbound, call.log, or deal.note.")
+    voice = (ctx.body_str("voice_provider", 16) or "").lower()
+    if voice not in ("", "retell", "vapi", "elevenlabs", "bolna", "custom"):
+        raise ApiError(422, "VALIDATION_FAILED", "voice_provider must be retell, vapi, elevenlabs, bolna or custom.")
     auth_mode = (ctx.body_str("auth_mode", 24) or "hmac_sha256").lower()
-    if auth_mode not in ("hmac_sha256", "header_secret"):
-        raise ApiError(422, "VALIDATION_FAILED", "auth_mode must be hmac_sha256 or header_secret.")
-    sig_hdr = (ctx.body_str("signature_header", 64) or "x-webhook-signature").lower()
+    if voice and voice != "custom":
+        auth_mode = VOICE_AUTH[voice]
+        target_action = "call.log"
+    elif voice == "custom":
+        target_action = "call.log"
+        if auth_mode not in ("hmac_sha256", "header_secret"):
+            raise ApiError(422, "VALIDATION_FAILED", "A custom voice agent uses HMAC-SHA256 or a shared secret header.")
+    if auth_mode not in ("hmac_sha256", "header_secret", "retell_signature", "vapi_secret", "elevenlabs_signature", "url_token"):
+        raise ApiError(422, "VALIDATION_FAILED", "auth_mode is not supported.")
+    fixed_hdr = {"retell_signature": "x-retell-signature", "elevenlabs_signature": "elevenlabs-signature", "vapi_secret": "authorization", "url_token": "x-webhook-signature"}
+    sig_hdr = fixed_hdr.get(auth_mode) or (ctx.body_str("signature_header", 64) or "x-webhook-signature").lower()
+    if auth_mode in ("retell_signature", "elevenlabs_signature") and not str(ctx.body.get("signing_secret") or "").strip():
+        hint = "the Retell webhook API key (the key with the webhook badge)" if auth_mode == "retell_signature" else "the signing secret ElevenLabs shows when you create the webhook"
+        raise ApiError(422, "VALIDATION_FAILED", f"Paste {hint} as the signing key.")
+
     if not re.fullmatch(r"[a-z0-9\-]{3,64}", sig_hdr):
         raise ApiError(422, "VALIDATION_FAILED", "Invalid signature_header name.")
 
@@ -7107,7 +7240,9 @@ def inbound_hooks_create(ctx: Ctx) -> dict:
     clean_map = {sec.clean(str(k), 32): sec.clean(str(v), 120) for k, v in list(raw_map.items())[:16] if k and v}
 
     hook_id = nid("ihk")
-    raw_secret = str(ctx.body.get("signing_secret") or "").strip() or ("ihs_" + secrets_placeholder())
+    typed_secret = str(ctx.body.get("signing_secret") or "").strip()
+    generated_here = not typed_secret
+    raw_secret = typed_secret or ("ihs_" + secrets_placeholder())
     aad = conn_mod.hook_aad(ctx.tid, hook_id)
     entry = {
         "id": hook_id,
@@ -7115,6 +7250,7 @@ def inbound_hooks_create(ctx: Ctx) -> dict:
         "target_action": target_action,
         "auth_mode": auth_mode,
         "signature_header": sig_hdr,
+        "voice_provider": voice,
         "field_map": clean_map,
         "enabled": True,
         "secret_enc": sec.seal(raw_secret, aad=aad),
@@ -7133,7 +7269,7 @@ def inbound_hooks_create(ctx: Ctx) -> dict:
     # Return the secret ONCE at creation (`Cache-Control: no-store` on all /api/**)
     return {
         "inbound_hook": conn_mod.public_inbound_hook(entry),
-        "signing_secret_once": raw_secret,
+        "signing_secret_once": raw_secret if (generated_here and auth_mode not in ("retell_signature", "elevenlabs_signature")) else "",
     }
 
 
@@ -7235,16 +7371,39 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
         raise ApiError(403, "WEBHOOK_SECRET_NOT_CONFIGURED", "Inbound webhook secret is missing or invalid; rotate the hook secret.")
 
     sig_hdr_name = str(found_hook.get("signature_header") or "x-webhook-signature").lower()
-    provided = (ctx.headers.get(sig_hdr_name) or "").strip()
+    mode = str(found_hook.get("auth_mode") or "hmac_sha256")
+    candidates: list[str] = []
+    if mode == "url_token":
+        provided = str((ctx.query.get("token") or [""])[0]).strip()
+        missing = "The webhook address is missing its token (?token=...)."
+    elif mode == "vapi_secret":
+        auth_hdr = (ctx.headers.get("authorization") or "").strip()
+        bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+        candidates = [c for c in (bearer, (ctx.headers.get("x-vapi-secret") or "").strip()) if c]
+        provided = candidates[0] if candidates else ""
+        missing = "Missing Vapi credential (Authorization: Bearer or X-Vapi-Secret)."
+    else:
+        provided = (ctx.headers.get(sig_hdr_name) or "").strip()
+        missing = f"Missing {sig_hdr_name} header."
     if not provided:
-        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", f"Missing {sig_hdr_name} header.")
+        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", missing)
 
     ts_hdr = (ctx.headers.get("x-webhook-timestamp") or "").strip()
     if ts_hdr:
         if not ts_hdr.isdigit() or abs(now() - int(ts_hdr)) > 300:
             raise ApiError(401, "WEBHOOK_TIMESTAMP_EXPIRED", "Webhook timestamp header outside 300s freshness window.")
 
-    if found_hook.get("auth_mode") == "header_secret":
+    if mode == "retell_signature":
+        _retell_check(ctx.raw, provided, secret)
+    elif mode == "elevenlabs_signature":
+        _elevenlabs_check(ctx.raw, provided, secret)
+    elif mode == "vapi_secret":
+        if not any(sec.hmac.compare_digest(c.encode(), secret.encode()) for c in candidates):
+            raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid Vapi credential. Use the same token as the Vapi Custom Credential.")
+    elif mode == "url_token":
+        if not sec.hmac.compare_digest(provided.encode(), secret.encode()):
+            raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid token in the webhook address.")
+    elif mode == "header_secret":
         if not sec.hmac.compare_digest(provided.encode(), secret.encode()):
             raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid webhook header secret.")
     else:
@@ -7258,7 +7417,7 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
             raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid HMAC-SHA256 signature.")
 
     nonce_hdr = (ctx.headers.get("x-webhook-id") or ctx.headers.get("x-request-id") or "").strip()
-    replay_key = f"{hid}:{provided}:{ts_hdr}:{nonce_hdr}:{hashlib.sha256(ctx.raw).hexdigest()}"
+    replay_key = f"{hid}:{hashlib.sha256(provided.encode()).hexdigest()}:{ts_hdr}:{nonce_hdr}:{hashlib.sha256(ctx.raw).hexdigest()}"
     if not sec.claim_webhook_delivery(replay_key, ttl=600.0):
         raise ApiError(409, "WEBHOOK_REPLAY_DETECTED", "Duplicate or replayed webhook delivery rejected.")
 
@@ -7283,7 +7442,9 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
 
     result_meta: dict[str, Any] = {"action": action}
 
-    if action in ("lead.capture", "whatsapp.inbound", "call.log"):
+    if _voice_provider_of(found_hook):
+        result_meta.update(_voice_call_event(ctx, tid, found_hook))
+    elif action in ("lead.capture", "whatsapp.inbound", "call.log"):
         if not phone_raw or not sec.valid_phone(phone_raw):
             raise ApiError(422, "VALIDATION_FAILED", "Mapped payload did not contain a valid phone number.")
         p_hash = sec.blind_index(phone_raw, tenant_id=tid)
@@ -7314,6 +7475,8 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
             )
         cid = contact["id"]
         result_meta["contact_id"] = cid
+        if not existing_contacts:
+            _emit_outbound(ctx.store, tid, found_tenant, "contact.created", {"contact_id": cid, "source": contact.get("source", "")})
 
         if action == "whatsapp.inbound" or (action == "lead.capture" and text_raw):
             chan = "webchat" if action == "lead.capture" else "whatsapp"  # website form/chat vs real WhatsApp
@@ -7387,6 +7550,385 @@ def _custom_inbound_receive(ctx: Ctx) -> dict:
     found_tenant["settings"] = settings
     ctx.store.audit(tid, f"webhook:{hid}", "inbound_hook.received", hid, result_meta)
     return {"ok": True, **result_meta}
+
+
+RETELL_PAYLOAD_DAYS = 30
+
+
+def _retell_check(raw: bytes, header: str, secret: str) -> None:
+    """Verify Retell's X-Retell-Signature: v=<unix ms>,d=<hex HMAC-SHA256 of raw body + timestamp>, keyed with the webhook API key."""
+    m = re.fullmatch(r"v=(\d+),d=([0-9a-fA-F]{64})", (header or "").strip())
+    if not m:
+        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Missing or malformed X-Retell-Signature header.")
+    ts = m.group(1)
+    if abs(int(time.time() * 1000) - int(ts)) > 300_000:
+        raise ApiError(401, "WEBHOOK_TIMESTAMP_EXPIRED", "Retell timestamp is more than 5 minutes off.")
+    expected = hmac.new(secret.encode(), raw + ts.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(m.group(2).lower(), expected):
+        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid Retell signature. Use the webhook API key from Retell.")
+
+
+def _retell_customer_phone(call: dict) -> str:
+    """The customer is the callee on outbound calls and the caller on inbound calls."""
+    direction = str(call.get("direction") or "").lower()
+    raw = call.get("to_number") if direction == "outbound" else call.get("from_number")
+    return sec.clean(str(raw or ""), 24)
+
+
+def _find_inbound_hook(ctx: Ctx, hid: str) -> tuple[dict | None, dict | None]:
+    for t in ctx.store.db["tenants"]:
+        for h in conn_mod.list_inbound_hooks(t):
+            if h["id"] == hid:
+                return t, h
+    return None, None
+
+
+# ==========================================================================
+# Voice agents (0036): Retell, Vapi, ElevenLabs, Bolna, or a custom agent.
+# Each provider's event is reduced to one call record. The full payload is kept,
+# encrypted, for RETELL_PAYLOAD_DAYS (30). The provider decides the signature rule;
+# everything after the check (contact, call record, retention) is shared.
+# ==========================================================================
+VOICE_PROVIDERS = {"retell": "Retell", "vapi": "Vapi", "elevenlabs": "ElevenLabs", "bolna": "Bolna", "custom": "Voice agent"}
+VOICE_AUTH = {"retell": "retell_signature", "vapi": "vapi_secret", "elevenlabs": "elevenlabs_signature", "bolna": "url_token"}
+VOICE_OUTCOMES = {"answered", "no_answer", "busy", "voicemail", "missed"}
+# Bolna sends several deliveries per call; only these end the call (call-disconnected is not final).
+BOLNA_TERMINAL = {"completed", "no-answer", "busy", "failed", "canceled", "stopped", "error", "balance-low"}
+VOICE_MAX_DURATION = 14400
+VOICE_EVENTS_KEEP = 20
+
+
+def _voice_provider_of(hook: dict) -> str:
+    p = str(hook.get("voice_provider") or "")
+    if p:
+        return p
+    return "retell" if hook.get("auth_mode") == "retell_signature" else ""
+
+
+def _elevenlabs_check(raw: bytes, header: str, secret: str) -> None:
+    """ElevenLabs-Signature: t=<unix seconds>,v0=<hex HMAC-SHA256 of "<t>.<raw body>">.
+    Any v0 value may match. Timestamps more than 30 minutes off are refused."""
+    t = ""
+    v0s: list[str] = []
+    for part in (header or "").split(","):
+        k, _, v = part.strip().partition("=")
+        if k == "t":
+            t = v.strip()
+        elif k == "v0" and v.strip():
+            v0s.append(v.strip().lower())
+    if not t.isdigit() or not v0s:
+        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Missing or malformed ElevenLabs-Signature header.")
+    if abs(int(time.time()) - int(t)) > 1800:
+        raise ApiError(401, "WEBHOOK_TIMESTAMP_EXPIRED", "ElevenLabs timestamp is more than 30 minutes off.")
+    expected = hmac.new(secret.encode(), t.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(v, expected) for v in v0s):
+        raise ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Invalid ElevenLabs signature. Use the signing secret from the ElevenLabs webhook.")
+
+
+def _iso_seconds(value: Any) -> int:
+    try:
+        return int(datetime.datetime.fromisoformat(str(value or "").replace("Z", "+00:00")).timestamp())
+    except (TypeError, ValueError):
+        return 0
+
+
+def _voice_pick(body: dict, fmap: dict, key: str, default_path: str) -> Any:
+    """A field from the payload. The hook's field map can override the provider's default path."""
+    path = str((fmap or {}).get(key) or default_path or "")
+    if not path:
+        return None
+    return conn_mod.extract_dot_path(body, path)
+
+
+def _voice_norm_retell(body: dict, fmap: dict) -> dict:
+    def pick(key: str, default: str) -> Any:
+        return _voice_pick(body, fmap, key, default)
+
+    call = body.get("call") if isinstance(body.get("call"), dict) else {}
+    inbound = str(pick("direction", "call.direction") or "").lower() != "outbound"
+    try:
+        dur = max(0, int((int(call.get("end_timestamp") or 0) - int(call.get("start_timestamp") or 0)) / 1000))
+    except (TypeError, ValueError):
+        dur = 0
+    if not dur:
+        try:
+            dur = int(call.get("duration_ms") or 0) // 1000
+        except (TypeError, ValueError):
+            dur = 0
+    reason = str(pick("reason", "call.disconnection_reason") or "")
+    outcome = {"dial_no_answer": "no_answer", "dial_busy": "busy", "voicemail_reached": "voicemail", "dial_failed": "missed"}.get(reason, "answered")
+    return {
+        "event": str(body.get("event") or "unknown"),
+        "call_id": pick("call_id", "call.call_id"),
+        "phone": pick("phone", "call.from_number" if inbound else "call.to_number"),
+        "inbound": inbound,
+        "name": pick("name", "call.retell_llm_dynamic_variables.customer_name"),
+        "outcome": outcome,
+        "duration_sec": dur,
+        "summary": pick("summary", "call.call_analysis.call_summary"),
+    }
+
+
+def _voice_norm_vapi(body: dict, fmap: dict) -> dict | None:
+    """Vapi: only end-of-call-report is a final call event. Other server messages are acknowledged and not stored."""
+    def pick(key: str, default: str) -> Any:
+        return _voice_pick(body, fmap, key, default)
+
+    msg = body.get("message") if isinstance(body.get("message"), dict) else {}
+    if str(msg.get("type") or "") != "end-of-call-report":
+        return None
+    kind = str(pick("direction", "message.call.type") or "").lower()
+    if kind == "webcall":
+        return None  # a browser call has no phone number to match a contact by
+    reason = str(pick("reason", "message.endedReason") or "")
+    duration = max(0, _iso_seconds(pick("ended", "message.endedAt")) - _iso_seconds(pick("started", "message.startedAt")))
+    if reason == "customer-busy":
+        outcome = "busy"
+    elif reason == "customer-did-not-answer":
+        outcome = "no_answer"
+    elif reason == "voicemail":
+        outcome = "voicemail"
+    elif reason.startswith(("assistant-request", "call.start", "pipeline-error", "twilio-failed")):
+        outcome = "missed"
+    else:
+        outcome = "answered" if duration > 0 else "missed"
+    return {
+        "event": "end-of-call-report",
+        "call_id": pick("call_id", "message.call.id"),
+        "phone": pick("phone", "message.customer.number"),
+        "inbound": kind != "outboundphonecall",
+        "name": pick("name", "message.customer.name"),
+        "outcome": outcome,
+        "duration_sec": min(duration, VOICE_MAX_DURATION),
+        "summary": pick("summary", "message.analysis.summary"),
+    }
+
+
+def _voice_norm_bolna(body: dict, fmap: dict) -> dict | None:
+    """Bolna: the execution payload. Only a terminal status is a final call event; earlier deliveries are ignored."""
+    def pick(key: str, default: str) -> Any:
+        return _voice_pick(body, fmap, key, default)
+
+    status = str(pick("event", "status") or "")
+    if status not in BOLNA_TERMINAL:
+        return None
+    inbound = str(pick("direction", "telephony_data.call_type") or "").lower() != "outbound"
+    try:
+        duration = max(0, int(float(pick("duration_sec", "conversation_duration") or 0)))
+    except (TypeError, ValueError):
+        duration = 0
+    if status == "no-answer":
+        outcome = "no_answer"
+    elif status == "busy":
+        outcome = "busy"
+    elif status in ("failed", "canceled", "stopped", "error", "balance-low"):
+        outcome = "missed"
+    elif pick("voicemail", "answered_by_voice_mail"):
+        outcome = "voicemail"
+    else:
+        outcome = "answered" if duration > 0 else "missed"
+    return {
+        "event": status,
+        "call_id": pick("call_id", "id"),
+        "phone": pick("phone", "user_number") or pick("phone", "telephony_data.from_number" if inbound else "telephony_data.to_number"),
+        "inbound": inbound,
+        "name": pick("name", ""),
+        "outcome": outcome,
+        "duration_sec": min(duration, VOICE_MAX_DURATION),
+        "summary": pick("summary", "summary"),
+    }
+
+
+def _voice_norm_elevenlabs(body: dict, fmap: dict) -> dict | None:
+    """ElevenLabs: post_call_transcription is the final call event. Other webhook types are not stored."""
+    def pick(key: str, default: str) -> Any:
+        return _voice_pick(body, fmap, key, default)
+
+    if str(body.get("type") or "") != "post_call_transcription":
+        return None
+    inbound = str(pick("direction", "data.metadata.phone_call.direction") or "").lower() != "outbound"
+    try:
+        duration = max(0, int(float(pick("duration_sec", "data.metadata.call_duration_secs") or 0)))
+    except (TypeError, ValueError):
+        duration = 0
+    return {
+        "event": "post_call_transcription",
+        "call_id": pick("call_id", "data.conversation_id"),
+        "phone": pick("phone", "data.metadata.phone_call.external_number"),
+        "inbound": inbound,
+        "name": pick("name", "data.conversation_initiation_client_data.dynamic_variables.customer_name"),
+        "outcome": "answered" if duration > 0 else "missed",
+        "duration_sec": min(duration, VOICE_MAX_DURATION),
+        "summary": pick("summary", "data.analysis.transcript_summary"),
+    }
+
+
+def _voice_norm_custom(body: dict, fmap: dict) -> dict:
+    """A custom voice agent: every field comes from the hook's field map (dot-paths)."""
+    def pick(key: str) -> Any:
+        return _voice_pick(body, fmap, key, "")
+
+    inbound = str(pick("direction") or "").lower() != "outbound"
+    try:
+        duration = max(0, int(float(pick("duration_sec") or 0)))
+    except (TypeError, ValueError):
+        duration = 0
+    outcome = str(pick("outcome") or "").lower()
+    if outcome not in VOICE_OUTCOMES:
+        outcome = "answered" if duration > 0 else "missed"
+    return {
+        "event": str(pick("event") or "event"),
+        "call_id": pick("call_id"),
+        "phone": pick("phone"),
+        "inbound": inbound,
+        "name": pick("name"),
+        "outcome": outcome,
+        "duration_sec": min(duration, VOICE_MAX_DURATION),
+        "summary": pick("summary"),
+    }
+
+
+VOICE_NORMALIZERS = {
+    "retell": _voice_norm_retell,
+    "vapi": _voice_norm_vapi,
+    "elevenlabs": _voice_norm_elevenlabs,
+    "bolna": _voice_norm_bolna,
+    "custom": _voice_norm_custom,
+}
+
+
+def _voice_call_event(ctx: Ctx, tid: str, hook: dict) -> dict:
+    """One voice-agent event: the contact and call record are kept, and the full payload is kept
+    encrypted for RETELL_PAYLOAD_DAYS. Expired payloads are removed on every event."""
+    provider = _voice_provider_of(hook)
+    label = VOICE_PROVIDERS.get(provider, "Voice agent")
+    body = ctx.body if isinstance(ctx.body, dict) else {}
+    norm = VOICE_NORMALIZERS[provider](body, hook.get("field_map") or {})
+    if norm is None:
+        return {"voice_provider": provider, "stored": False, "reason": "not a final call event"}
+
+    call_id = sec.clean(str(norm.get("call_id") or ""), 80)
+    if not call_id:
+        raise ApiError(422, "VALIDATION_FAILED", f"{label} event has no call id. Map call_id in the field map.")
+    phone = sec.clean(str(norm.get("phone") or ""), 24)
+    if not phone or not sec.valid_phone(phone):
+        raise ApiError(422, "VALIDATION_FAILED", f"{label} event has no valid customer phone number.")
+    inbound = bool(norm.get("inbound", True))
+    name = sec.clean(str(norm.get("name") or ""), 80) or f"{label} caller"
+    now_ = now()
+
+    existing = sec.find_by_blind_index(ctx.store, "contacts", tid, "phone_hash", phone)
+    if existing:
+        contact = existing[0]
+    else:
+        contact = ctx.store.insert(
+            "contacts", tid,
+            {
+                "name": name,
+                "phone_enc": sec.seal(phone, aad=tid),
+                "phone_hash": sec.blind_index(phone, tenant_id=tid),
+                "email_enc": "",
+                "email_hash": "",
+                "city": "",
+                "source": f"{label}:{hook['name'][:24]}",
+                "stage": "new",
+                "score": 50,
+                "intent": "warm",
+                "consent": {"status": "granted", "source": f"webhook:{hook['id']}", "at": now_},
+                "created_at": now_,
+                "last_activity_at": now_,
+            },
+            prefix="cnt",
+        )
+    cid = contact["id"]
+
+    outcome = norm.get("outcome") if norm.get("outcome") in VOICE_OUTCOMES else "missed"
+    dur = min(max(0, int(norm.get("duration_sec") or 0)), VOICE_MAX_DURATION)
+    summary = sec.redact_secrets(str(norm.get("summary") or "")[:300])
+    event = sec.clean(str(norm.get("event") or "event"), 40)
+
+    event_rec = {
+        "event": event,
+        "provider": provider,
+        "at": now_,
+        "expires_at": now_ + RETELL_PAYLOAD_DAYS * 86400,
+        "payload_enc": sec.seal(json.dumps(body, sort_keys=True, ensure_ascii=False), aad=f"{provider}:{tid}:{call_id}"),
+    }
+    act = next((a for a in ctx.store.all("activities", tid) if a.get("provider_call_id") == call_id and a.get("type") == "call"), None)
+    if act:
+        events = [e for e in (act.get("voice_events") or []) if int(e.get("expires_at") or 0) > now_]
+        patch: dict[str, Any] = {"outcome": outcome, "duration_sec": dur, "voice_events": (events + [event_rec])[-VOICE_EVENTS_KEEP:]}
+        if summary:
+            patch["note"] = summary
+        act = ctx.store.update("activities", tid, act["id"], patch)
+    else:
+        act = ctx.store.insert(
+            "activities", tid,
+            {
+                "type": "call", "contact_id": cid, "direction": "in" if inbound else "out",
+                "provider_call_id": call_id, "outcome": outcome, "duration_sec": dur, "note": summary,
+                "actor": f"{provider}:{hook['name'][:20]}", "at": now_, "voice_events": [event_rec],
+            },
+            prefix="act",
+        )
+    # Remove payloads that have passed their 30 days, for every call in this workspace.
+    for a in ctx.store.all("activities", tid):
+        old = a.get("voice_events") or []
+        keep = [e for e in old if int(e.get("expires_at") or 0) > now_]
+        if len(keep) != len(old):
+            ctx.store.update("activities", tid, a["id"], {"voice_events": keep})
+    ctx.store.update("contacts", tid, cid, {"last_activity_at": now_})
+    rt.HUB.publish(tid, "inbox.call", cid, {"direction": "in" if inbound else "out", "outcome": outcome}, collections=("activities", "contacts"))
+    return {"voice_provider": provider, "stored": True, "contact_id": cid, "activity_id": act["id"], "event": event, "payload_kept_days": RETELL_PAYLOAD_DAYS}
+
+
+@route("POST", r"/api/v1/webhooks/retell-lookup/(?P<hid>[\w]+)", public=True, bucket="webhook")
+def retell_lookup_webhook(ctx: Ctx) -> dict:
+    """Retell custom function: look up a caller by phone. Signed with the Retell webhook key.
+    Returns the contact, recent calls (summaries only, never the payload) and deals."""
+    hid = ctx.params["hid"]
+    tenant, hook = _find_inbound_hook(ctx, hid)
+    if not tenant or not hook or hook.get("auth_mode") != "retell_signature" or not hook.get("enabled", True):
+        raise ApiError(404, "NOT_FOUND", "Lookup endpoint not found or disabled.")
+    tid = tenant["id"]
+    ctx._inbound_tid = tid
+    secret = sec.unseal(hook["secret_enc"], aad=conn_mod.hook_aad(tid, hid))
+    try:
+        if not secret or len(secret.strip()) < 8:
+            raise ApiError(403, "WEBHOOK_SECRET_NOT_CONFIGURED", "Inbound webhook secret is missing or invalid; rotate the hook secret.")
+        _retell_check(ctx.raw, ctx.headers.get("x-retell-signature", ""), secret)
+        body = ctx.body if isinstance(ctx.body, dict) else {}
+        args = body.get("args") if isinstance(body.get("args"), dict) else body
+        call = body.get("call") if isinstance(body.get("call"), dict) else {}
+        phone = sec.clean(str(args.get("phone") or args.get("phone_number") or _retell_customer_phone(call) or ""), 24)
+        if not phone or not sec.valid_phone(phone):
+            raise ApiError(422, "VALIDATION_FAILED", "Send the caller's phone number as args.phone.")
+    except ApiError as exc:
+        _log_inbound_delivery(ctx, hid, False, exc.code, _INBOUND_REASONS.get(exc.code, exc.message))
+        raise
+
+    matches = sec.find_by_blind_index(ctx.store, "contacts", tid, "phone_hash", phone)
+    if not matches:
+        out: dict[str, Any] = {"found": False, "message": "No contact has this phone number."}
+    else:
+        c = matches[0]
+        calls = sorted(
+            (a for a in ctx.store.all("activities", tid) if a.get("contact_id") == c["id"] and a.get("type") == "call"),
+            key=lambda a: -int(a.get("at") or 0),
+        )[:5]
+        deals = [{"title": d.get("title", ""), "stage": d.get("stage", "")}
+                 for d in ctx.store.all("deals", tid) if d.get("contact_id") == c["id"]][:10]
+        out = {
+            "found": True,
+            "contact": {"name": c.get("name", ""), "city": c.get("city", ""), "stage": c.get("stage", ""),
+                        "intent": c.get("intent", ""), "last_activity_at": c.get("last_activity_at")},
+            "recent_calls": [{"at": a.get("at"), "direction": a.get("direction"), "outcome": a.get("outcome"),
+                              "duration_sec": a.get("duration_sec", 0), "summary": (a.get("note") or "")[:300]} for a in calls],
+            "deals": deals,
+        }
+    ctx.audit("retell.lookup", hid, {"found": bool(matches)})
+    _log_inbound_delivery(ctx, hid, True, "LOOKUP", "Retell looked up a caller.")
+    return out
 
 
 @route("GET", r"/api/v1/connectors/inbound-hooks/(?P<hid>[\w]+)/deliveries")

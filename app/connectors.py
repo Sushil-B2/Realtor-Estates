@@ -123,6 +123,25 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "default_url": "https://api.retellai.com/v2/create-phone-call",
         "auth_scheme": "bearer",
     },
+    "vapi": {
+        "category": "voice",
+        "label": "Vapi Voice",
+        "default_url": "https://api.vapi.ai/call",
+        "auth_scheme": "bearer",
+    },
+    "elevenlabs": {
+        "category": "voice",
+        "label": "ElevenLabs Voice",
+        "default_url": "https://api.elevenlabs.io/v1/convai/twilio/outbound-call",
+        "auth_scheme": "header",
+        "auth_header": "xi-api-key",
+    },
+    "bolna": {
+        "category": "voice",
+        "label": "Bolna Voice",
+        "default_url": "https://api.bolna.ai/call",
+        "auth_scheme": "bearer",
+    },
     "bland": {
         "category": "voice",
         "label": "Bland AI Voice",
@@ -352,6 +371,7 @@ def public_inbound_hook(row: dict[str, Any]) -> dict[str, Any]:
         "name": row.get("name", ""),
         "target_action": row.get("target_action", "lead.capture"),
         "auth_mode": row.get("auth_mode", "hmac_sha256"),
+        "voice_provider": row.get("voice_provider") or ("retell" if row.get("auth_mode") == "retell_signature" else ""),
         "signature_header": row.get("signature_header", "x-webhook-signature"),
         "field_map": row.get("field_map") or {},
         "enabled": bool(row.get("enabled", True)),
@@ -359,6 +379,7 @@ def public_inbound_hook(row: dict[str, Any]) -> dict[str, Any]:
         "deliveries": int(row.get("deliveries") or 0),
         "last_received_at": row.get("last_received_at"),
         "endpoint_path": f"/api/v1/webhooks/custom/{row['id']}",
+        "lookup_path": f"/api/v1/webhooks/retell-lookup/{row['id']}" if row.get("auth_mode") == "retell_signature" else "",
         "created_at": row.get("created_at"),
     }
 
